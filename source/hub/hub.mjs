@@ -1,0 +1,375 @@
+// Blenderizer v2 hub: serves the page, holds the one TCP link to Blender, caches by content hash, falls back to baked results.
+//   node hub/hub.mjs [--port 8930] [--test]          serve
+//   node hub/hub.mjs --bake                          ask a live Blender for the fallback set (scenes/<id>/bake/)
+// --test adds /api/test/* routes for the witnesses' failing controls (freeze the heartbeat). No dependencies.
+import http from 'node:http';
+import net from 'node:net';
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { execFile } from 'node:child_process';
+import { toUsd, roundTrip } from './usd.mjs';
+import { makeAgent, applyPatch } from './agent.mjs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { join, resolve, dirname, extname, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const WORK = resolve(ROOT, '..');
+const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
+const PORT = Number(arg('--port', 8930)), BPORT = Number(process.env.BLENDERIZER_PORT || 8931), TEST = process.argv.includes('--test');
+const sha = (s) => createHash('sha256').update(s).digest('hex');
+const CACHE = join(ROOT, 'cache'); mkdirSync(CACHE, { recursive: true });
+export const DEFAULT_CAM = { target: [0, 0.55, 0], yaw: 0.6, pitch: 0.62, dist: 6.4, fov: 0.7854 };
+// G5's captures are whole small worlds (a garden, a lawn): framed the way the Dec 2 x3d.wgpu orbit framed them
+const SCENE_CAM = { G5: { target: [0, 0.4, 0], yaw: 0.8, pitch: 0.3, dist: 5.6, fov: 0.8 }, G6: { target: [1.2, 0.7, 0], yaw: 0.35, pitch: 0.42, dist: 8.6, fov: 0.7854 } };
+export const camFor = (sid) => ({ ...DEFAULT_CAM, ...(SCENE_CAM[sid] || {}) });
+
+// ---------- libraries the page loads from this origin (built once, cached by content) ----------
+const LOOM = join(WORK, 'polys-demo', 'loomx');
+const WGPU_DIR = existsSync(join(ROOT, 'vendor', 'x3d-web', 'x3d_web_bg.wasm')) ? join(ROOT, 'vendor', 'x3d-web') : join(WORK, 'spatial-glass', 'wgpu');
+const LIBS = {
+  'bridge.js': () => createRequire(import.meta.url)(join(LOOM, 'x3d.threejs', 'bridge', 'tools', 'bundle.js'))('body'),
+  'behaviour-gltf.js': () => readFileSync(join(LOOM, 'x3d.export', 'src', 'behaviour-gltf.js'), 'utf8'),
+  // x3d.wgpu: Blenderizer's own build (branch coord-interp: CoordinateInterpolator + read_coords) when present
+  'x3d_web.js': () => readFileSync(join(WGPU_DIR, 'x3d_web.js'), 'utf8'),
+  'x3d_web_bg.wasm': () => readFileSync(join(WGPU_DIR, 'x3d_web_bg.wasm')),
+  'nodes.json': () => readFileSync(join(WORK, 'kits-x3d.loom', 'repo', 'x3d.threejs', 'bridge', 'NODES.json'), 'utf8'),
+};
+const SPZ_DIR = process.env.BLENDERIZER_SPZ || join(WORK, 'spz-check', 'x3d.spz', 'samples');   // Niantic's samples (not committed)
+const SPZ_FILES = { 'hornedlizard.spz': join(SPZ_DIR, 'hornedlizard.spz'), 'racoonfamily.spz': join(SPZ_DIR, 'racoonfamily.spz') };
+const libCache = new Map();
+// x3d.wgpu is rebuilt while the hub runs: its files are re-read when their mtime changes; the rest load once
+const LIB_FILES = { 'x3d_web.js': () => join(WGPU_DIR, 'x3d_web.js'), 'x3d_web_bg.wasm': () => join(WGPU_DIR, 'x3d_web_bg.wasm') };
+const lib = (n) => {
+  const stamp = LIB_FILES[n] ? statSync(LIB_FILES[n]()).mtimeMs : 0, hit = libCache.get(n);
+  if (!hit || hit.stamp !== stamp) libCache.set(n, { stamp, body: LIBS[n]() });
+  return libCache.get(n).body;
+};
+
+// ---------- Blender link ----------
+const state = { blender: 'down', mode: 'simulated', version: null, scene: 'G1', params: [], since: Date.now(), frozen: false, lastPong: 0 };
+let sock = null, buf = '', seq = 0;
+const waiting = new Map();
+const clients = new Set();
+const emit = (type, data) => { const msg = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`; for (const c of clients) c.write(msg); };
+const status = () => ({ blender: state.blender, mode: state.mode, version: state.version, scene: state.scene, scenes: SCENES, cam: camFor(state.scene), params: state.params, since: state.since, frozen: state.frozen });
+function setMode(up) {
+  const mode = up ? 'live' : 'simulated';
+  if (state.mode !== mode) { state.mode = mode; state.blender = up ? 'up' : 'down'; state.since = Date.now(); console.log(`blender ${state.blender} -> ${mode}`); emit('status', status()); }
+}
+let busy = 0;   // real (non-ping) requests in flight; a hung Blender is still caught: each one has its own timeout
+function call(req, timeout = 20000) {
+  return new Promise((ok, no) => {
+    if (!sock) return no(new Error('blender not connected'));
+    const id = ++seq, real = req.op !== 'ping';
+    if (real) busy++;   // the link answers one request at a time: pings queue behind a long export, so the heartbeat waits
+    const done = () => { if (real) { busy--; state.lastPong = Date.now(); } };
+    const t = setTimeout(() => { waiting.delete(id); done(); no(new Error('blender timeout on ' + req.op)); }, timeout);
+    waiting.set(id, (r) => { clearTimeout(t); done(); r.ok ? ok(r) : no(new Error(r.error)); });
+    sock.write(JSON.stringify({ ...req, id }) + '\n');
+  });
+}
+function connect() {
+  if (sock) return;
+  const s = net.connect(BPORT, '127.0.0.1');
+  s.setEncoding('utf8');
+  s.on('connect', async () => {
+    sock = s; buf = '';
+    try { const h = await call({ op: 'hello' }, 3000); state.version = h.blender; if (!h.scene) await call({ op: 'build', scene: state.scene }, 30000); else if (h.scene !== state.scene) { state.scene = h.scene; simParams = null; agentPatch = null; } /* a restarted hub adopts the scene Blender already holds */ state.params = (await call({ op: 'params' }, 3000)).params; state.lastPong = Date.now(); setMode(true); }
+    catch (e) { console.log('hello failed:', e.message); s.destroy(); }
+  });
+  s.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); try { const r = JSON.parse(line); const w = waiting.get(r.id); if (w) { waiting.delete(r.id); w(r); } } catch (e) { console.log('bad line from blender'); } } });
+  const gone = () => { if (sock === s) sock = null; setMode(false); };
+  s.on('error', gone); s.on('close', gone);
+}
+// heartbeat: a ping every 250 ms; no pong for HEARTBEAT_MS means Blender is gone (or hung), whatever the socket says.
+// 4 s, not 1: a windowed Blender redrawing G5's 200k proxy points in EEVEE can stall its timers for over a second.
+const HEARTBEAT_MS = 4000;
+setInterval(async () => {
+  if (!sock) return connect();
+  if (!state.frozen) call({ op: 'ping' }, 1000).then(() => { state.lastPong = Date.now(); }).catch(() => {});
+  if (state.blender === 'up' && busy === 0 && Date.now() - state.lastPong > HEARTBEAT_MS) { console.log('heartbeat lost'); setMode(false); try { sock.destroy(); } catch (e) { /* gone */ } sock = null; }
+}, 250);
+
+// ---------- operations, live or baked ----------
+// exports are cached by content; the writer's and builders' own source is part of the key, so an edited writer never
+// gets an old document back
+const writerKey = () => sha(['x3dwrite.py', 'scenes.py'].map((f) => readFileSync(join(ROOT, 'addon', 'blenderizer_link', f), 'utf8')).join('\0')).slice(0, 12);
+const bakeDir = (sid) => join(ROOT, 'scenes', sid, 'bake');
+const pkey = (params) => sha(JSON.stringify(params.map((p) => [p.name, typeof p.value === 'number' ? +p.value.toFixed(4) : p.value])));
+const camKey = (c) => sha(JSON.stringify([c.target.map((v) => +v.toFixed(3)), +c.yaw.toFixed(3), +c.pitch.toFixed(3), +c.dist.toFixed(3), +(c.fov || 0.7854).toFixed(4)]));
+function cached(key, make) {
+  const f = join(CACHE, key + '.json');
+  if (existsSync(f)) return Promise.resolve({ ...JSON.parse(readFileSync(f, 'utf8')), cache: 'hit' });
+  return make().then((r) => { try { mkdirSync(CACHE, { recursive: true }); writeFileSync(f, JSON.stringify(r)); } catch (e) { console.log('cache write failed:', e.message); } return { ...r, cache: 'miss' }; });
+}
+function baked(sid, name) {
+  const base = resolve(bakeDir(sid)), f = resolve(base, name + '.json');
+  if (!f.startsWith(base + sep)) throw new Error('bad baked name');
+  if (!existsSync(f)) throw new Error(`no baked result ${name} for ${sid} (simulated mode has only the baked presets)`);
+  return { ...JSON.parse(readFileSync(f, 'utf8')), baked: true };
+}
+let simParams = null;  // simulated mode: the preset in effect
+const SCENES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6'];
+const X3D_VIEW = join(WORK, 'wgpu-nbody', 'target', 'debug', 'x3d-view');   // x3d.wgpu's own loader (x3d-scene, Rust), built from this checkout
+/** x3d.wgpu's Rust loader on a document: its one-line summary as numbers, plus what it says it skipped. Cached by the document's hash. */
+function rustCensus(x3d) {
+  const h = sha(x3d), f = join(CACHE, 'rust-' + h + '.json');
+  if (existsSync(f)) return Promise.resolve({ ...JSON.parse(readFileSync(f, 'utf8')), cache: 'hit' });
+  const doc = join(CACHE, 'doc-' + h + '.x3d'); writeFileSync(doc, x3d);
+  return new Promise((ok) => execFile(X3D_VIEW, ['info', doc], { timeout: 60000 }, (err, stdout, stderr) => {
+    const text = String(stdout) + String(stderr), m = text.match(/shapes (\d+)\s+meshes (\d+)\s+triangles (\d+)\s+line segments (\d+)\s+points (\d+)\s+lights (\d+)\s+viewpoints (\d+)\s+routes (\d+)/);
+    const r = m ? { ok: true, shapes: +m[1], meshes: +m[2], triangles: +m[3], lines: +m[4], points: +m[5], lights: +m[6], viewpoints: +m[7], routes: +m[8], nothingSkipped: /nothing skipped/.test(text), text: text.trim().split('\n').slice(1, 8).join('\n') }
+      : { ok: false, refused: true, text: text.trim().split('\n').slice(0, 6).join('\n'), exit: err ? err.code : 0 };
+    r.binary = 'x3d-view (x3d.wgpu, work/wgpu-nbody debug build)'; writeFileSync(f, JSON.stringify(r)); ok(r);
+  }));
+}
+// ---------- USD lane (M3) ----------
+const NV = join(WORK, 'nvidia-phase1', 'x3d.nVidia');
+const USDCFG = { cacheDir: CACHE, nvidiaRepo: NV, python: join(WORK, 'nvidia-phase1', '.venv', 'bin', 'python'), pxr: '/Applications/Blender.app/Contents/Resources/5.3/python/lib/python3.13/site-packages', loom: join(WORK, 'loom-learnings-scivis') };
+const BLENDER = '/Applications/Blender.app/Contents/MacOS/Blender';
+const usdaBySha = new Map();
+/** The prim tree of a .usda, from its text: def/over/class lines and braces. Plus counts of what makes USD USD. */
+function stageTree(text) {
+  const nodes = [], stack = []; let depth = 0;
+  for (const line of text.split('\n')) {
+    const m = line.match(/^\s*(def|over|class)\s+(\w+)?\s*"([^"]+)"/);
+    if (m) { stack.length = depth; nodes.push({ depth, kind: m[1], type: m[2] || '', name: m[3] }); }
+    for (const ch of line) { if (ch === '{') depth++; else if (ch === '}') depth--; }
+  }
+  const types = nodes.reduce((a, n) => ((a[n.type || n.kind] = (a[n.type || n.kind] || 0) + 1), a), {});
+  return { prims: nodes.length, types, timeSampled: (text.match(/\.timeSamples\s*=/g) || []).length, instanceable: (text.match(/instanceable\s*=\s*true/g) || []).length,
+    references: (text.match(/prepend references|references\s*=/g) || []).length, top: nodes.filter((n) => n.depth <= 2).slice(0, 60), upAxis: (text.match(/upAxis\s*=\s*"(\w)"/) || [])[1], metersPerUnit: +((text.match(/metersPerUnit\s*=\s*([\d.]+)/) || [])[1] || 0) };
+}
+async function usdOp(req) {
+  if (req.op === 'usd') {
+    const r = await toUsd({ ...USDCFG, xml: req.x3d });
+    if (!r.ok) return { ok: true, usdOk: false, refused: r.refused, notes: r.notes, translator: r.translator };
+    usdaBySha.set(r.sha, r.usdaPath);
+    return { ok: true, usdOk: true, sha: r.sha, bytes: Buffer.byteLength(r.usda), head: r.usda.split('\n').slice(0, 120).join('\n'), tree: stageTree(r.usda), report: { ...r.report, lost: r.report.lost }, notes: r.notes, translator: r.translator, cache: r.cache };
+  }
+  if (req.op === 'usdvalidate') {   // witness 10: OpenUSD's own validators; the control strips the stage metadata
+    let path = usdaBySha.get(req.sha); if (!path) throw new Error('unknown usda ' + req.sha);
+    if (req.corrupt) { const t = readFileSync(path, 'utf8'), bad = t.replace(/^\s*(upAxis|metersPerUnit)\s*=.*$/gm, ''); if (bad === t) throw new Error('no stage metadata to strip'); path = join(CACHE, 'usd', req.sha + '.nometa.usda'); writeFileSync(path, bad); }
+    const k = sha('usdval|' + readFileSync(path, 'utf8'));
+    return cached(k, () => new Promise((ok) => execFile(USDCFG.python, [join(ROOT, 'tools', 'usd_validate.py'), path], { env: { ...process.env, PYTHONPATH: USDCFG.pxr }, timeout: 120000, maxBuffer: 16e6 }, (err, out, errout) => {
+      const line = String(out).trim().split('\n').pop(); try { ok({ ...JSON.parse(line), corrupt: !!req.corrupt }); } catch { ok({ error: (String(errout) || String(err)).trim().split('\n').slice(-3).join(' '), corrupt: !!req.corrupt }); }
+    })));
+  }
+  if (req.op === 'roundtrip') {
+    let path = usdaBySha.get(req.sha); if (!path) throw new Error('unknown usda ' + req.sha);
+    if (req.corrupt) {   // failing control: one points sample moved 0.25 along x in the .usda before Blender imports it
+      // a prim whose points also have time samples is read from the samples, not the default: move a point that is read
+      const t = readFileSync(path, 'utf8'), hits = [...t.matchAll(/point3f\[\] points = \[\(/g)].map((m) => m.index);
+      const i = hits.find((h) => { const next = t.indexOf('def ', h); return !/points\.timeSamples/.test(t.slice(h, next < 0 ? undefined : next)); }); if (i == null) throw new Error('no static points in this stage');
+      const j = t.indexOf('(', i) + 1, k = t.indexOf(',', j), x = parseFloat(t.slice(j, k));
+      path = join(CACHE, 'usd', req.sha + '.corrupt.usda'); writeFileSync(path, t.slice(0, j) + String(x + 0.25) + t.slice(k));
+    }
+    return { ok: true, ...(await roundTrip({ usdaPath: path, cacheDir: CACHE, blender: BLENDER, script: join(ROOT, 'addon', 'roundtrip.py') })), corrupt: !!req.corrupt };
+  }
+  if (req.op === 'conformance') {   // read x3d.nVidia's committed receipt; never rerun it here (a run rewrites that repo's receipt)
+    const dir = join(NV, 'receipts'), f = readdirSync(dir).filter((n) => /^usdconf-\d+-reference\.json$/.test(n)).sort().pop(), d = JSON.parse(readFileSync(join(dir, f), 'utf8'));
+    const tally = d.cases.reduce((a, c) => ((a[c.status] = (a[c.status] || 0) + 1), a), {});
+    return { ok: true, receipt: f, date: d.date, tally, cases: d.cases.length, lost: d.cases.filter((c) => c.status !== 'pass').map((c) => c.name || c.id) };
+  }
+  if (req.op === 'packages') {   // what each endpoint would receive for this scene: files, bytes, sha256 (no network, nothing sent)
+    const usda = usdaBySha.get(req.sha), files = (list) => list.filter(Boolean).map(([n, b]) => ({ name: n, bytes: b.length, sha: sha(b).slice(0, 12) }));
+    const u = usda ? readFileSync(usda) : null, x = Buffer.from(req.x3d || ''), rep = usda ? readFileSync(usda.replace(/\.usda$/, '.report.json')) : null;
+    const P = (name, mode, list, note) => { const f = files(list); return { name, mode, files: f, hash: sha(f.map((q) => q.sha).join()).slice(0, 12), note }; };
+    return { ok: true, packages: [
+      P('Omniverse · OmniGraph', 'file hand-off', [u && ['scene.usda', u], rep && ['usd-report.json', rep]], 'cloud RTX needs a spend yes (M5)'),
+      P('Isaac Sim', 'file hand-off', [u && ['scene.usda', u]], 'PhysX schemas come with physics scenes (M5)'),
+      P('Unreal 5.6', 'spec', [u && ['scene.usda', u]], 'USD Stage Actor + Remote Control 30010/30020 (SPEC §7.4)'),
+      P('Unity 6000.2', 'spec', [], 'glTF-first via glTFast; package assembled in M4'),
+      P('Cosmos', 'live with key', [], 'critique of x3d.wgpu frames every 3rd agent tick by Nemotron 3.5 Super VL, standing in: cosmos-reason2-8b answers 404 for this key; Transfer not hosted (M0)'),
+      P('X3D-Edit', 'spec', [['scene.x3d', x]], 'X3DJSAIL -validate -Schematron (SPEC §8)'),
+    ] };
+  }
+}
+async function op(req) {
+  const r = await op0(req);
+  if (req.op === 'x3d' && agentPatch && agentPatch.scene === state.scene && !req.raw) return { ...r, x3d: applyPatch(r.x3d, agentPatch.ops), census: { ...r.census, patched: agentPatch.ops } };
+  return r;
+}
+async function op0(req) {
+  req.drop = Number.isInteger(req.drop) && req.drop >= 0 && req.drop <= 10 ? req.drop : 0;   // only the failing control uses it: a small count
+  if (req.override != null && (typeof req.override !== 'object' || Array.isArray(req.override))) throw new Error('override must be an object');
+  const sh = typeof req.scale_heights === 'number' && req.scale_heights > 0.5 && req.scale_heights < 2 ? req.scale_heights : null;
+  if (['usd', 'roundtrip', 'conformance', 'packages', 'usdvalidate'].includes(req.op)) return usdOp(req);
+  if (/^agent-|^tripwire$|^x3dom-census$|^tour-|^replay-/.test(req.op)) return agentOp(req);
+  if (req.op === 'rust') { if (typeof req.x3d !== 'string' || req.x3d.length > 64e6) throw new Error('x3d text required'); return rustCensus(req.x3d); }
+  if (req.op === 'build') {
+    if (!SCENES.includes(req.scene)) throw new Error('unknown scene ' + req.scene);
+    state.scene = req.scene; simParams = null; agentPatch = null;
+    if (state.mode === 'live') { const r = await call({ op: 'build', scene: req.scene }, 60000); state.params = r.params; }
+    else state.params = baked(req.scene, 'presets').presets[0].params;
+    emit('status', status()); return { scene: state.scene, params: state.params, simulated: state.mode !== 'live' };
+  }
+  const sid = state.scene;
+  if (state.mode === 'live') {
+    if (req.op === 'set') { const r = await call(req); state.params = (await call({ op: 'params' })).params; emit('status', status()); return r; }
+    if (req.op === 'x3d') { const k = sha('x3d|' + writerKey() + '|' + sid + '|' + pkey(state.params) + '|' + req.drop + '|' + JSON.stringify(req.override || null) + '|' + sh); return cached(k, () => call({ op: 'x3d', cam: camFor(sid), drop: req.drop, override: req.override, scale_heights: sh }, 120000)); }
+    if (req.op === 'shot') { const cam = req.cam || camFor(sid); const k = sha('shot|' + sid + '|' + pkey(state.params) + '|' + camKey(cam) + '|' + (req.w || 256)); return cached(k, () => call({ op: 'shot', cam, w: req.w || 256, h: req.h || 256 }, 60000)); }
+    if (req.op === 'graph' || req.op === 'params') return call(req);
+    if (req.op === 'reload' || req.op === 'play') return call(req);   // the addon re-imports scenes.py and x3dwrite.py
+    throw new Error('unknown op ' + req.op);
+  }
+  // simulated: baked presets only, labelled as such
+  const presets = baked(sid, 'presets').presets;
+  const cur = simParams || presets[0];
+  if (req.op === 'params') return { params: cur.params, simulated: true };
+  if (req.op === 'graph') return { ...baked(sid, 'graph'), simulated: true };
+  if (req.op === 'set') {
+    const want = cur.params.map((q) => (q.name === req.name ? { ...q, value: req.value } : q));
+    const p = presets.find((x) => x.params.every((q, i) => Math.abs(q.value - want[i].value) < 1e-3));
+    if (!p) throw new Error('simulated mode: no baked preset with ' + req.name + ' = ' + req.value);
+    simParams = p; state.params = p.params; emit('status', status()); return { name: req.name, value: req.value, simulated: true };
+  }
+  if (req.op === 'x3d') return { ...baked(sid, 'x3d-' + cur.key + (req.drop ? '-drop' + req.drop : '') + (req.override ? '-override' : '') + (sh ? '-heights' : '')), simulated: true };
+  if (req.op === 'shot') return { ...baked(sid, 'shot-' + cur.key), simulated: true };
+  throw new Error('unknown op ' + req.op);
+}
+
+// ---------- bake: the fallback set, from a live Blender ----------
+export const PRESETS = {
+  G1: [{}, { Count: 300 }, { Angle: 137.0 }, { Lift: -0.35 }, { Spread: 0.12 }],
+  G2: [{}, { Turns: 6 }, { Taper: 1.0 }, { Hue: 0.3 }],
+  G3: [{}, { 'Max Slope': 35 }, { Seed: 21 }, { Amplitude: 0.5 }],
+  G4: [{}, { Drop: 3.0 }, { Cells: 16 }],
+  G5: [{}, { Show: 1 }, { Spin: 60 }],
+  G6: [{}, { Slope: 38 }, { Bounce: 0.7 }],
+};
+export const OVERRIDE = { G1: { Floret: [0.1, 0.3, 0.9] }, G2: { Ribbon: [0.1, 0.3, 0.9] }, G3: { Rock: [0.9, 0.1, 0.1] }, G4: { Cloth: [0.1, 0.6, 0.9] }, G5: {}, G6: { Stone: [0.9, 0.2, 0.1] } };
+async function bake() {
+  connect();
+  for (let i = 0; i < 40 && state.mode !== 'live'; i++) await new Promise((r) => setTimeout(r, 250));
+  if (state.mode !== 'live') throw new Error('no live Blender on port ' + BPORT);
+  const only = arg('--scene', null);
+  for (const sid of only ? [only] : SCENES) {
+    await call({ op: 'build', scene: sid }, 60000); state.scene = sid;
+    const dir = bakeDir(sid); mkdirSync(dir, { recursive: true });
+    const defaults = (await call({ op: 'params' })).params, out = [];
+    writeFileSync(join(dir, 'graph.json'), JSON.stringify(await call({ op: 'graph' })));
+    for (const pre of PRESETS[sid]) {
+      for (const p of defaults) await call({ op: 'set', name: p.name, value: pre[p.name] ?? p.value });
+      const params = (await call({ op: 'params' })).params, key = pkey(params).slice(0, 12), save = (n, v) => writeFileSync(join(dir, `x3d-${key}${n}.json`), JSON.stringify({ x3d: v.x3d, census: v.census }));
+      save('', await call({ op: 'x3d', cam: camFor(sid) }, 120000));
+      if (!Object.keys(pre).length) {   // the failing controls' documents, for the default preset
+        save('-drop1', await call({ op: 'x3d', cam: camFor(sid), drop: 1 }, 120000));
+        save('-override', await call({ op: 'x3d', cam: camFor(sid), override: OVERRIDE[sid] }, 120000));
+        if (sid === 'G3') save('-heights', await call({ op: 'x3d', cam: DEFAULT_CAM, scale_heights: 1.05 }, 120000));
+      }
+      const s = await call({ op: 'shot', cam: camFor(sid), w: 256, h: 256 }, 60000); writeFileSync(join(dir, `shot-${key}.json`), JSON.stringify({ png: s.png, cam: camFor(sid) }));
+      out.push({ key, params, set: pre }); console.log('baked', sid, key, JSON.stringify(pre));
+    }
+    for (const p of defaults) await call({ op: 'set', name: p.name, value: p.value });
+    writeFileSync(join(dir, 'presets.json'), JSON.stringify({ presets: out, blender: state.version, cam: camFor(sid), when: new Date().toISOString() }));
+  }
+  await call({ op: 'build', scene: 'G1' }, 60000);
+  console.log('bake done'); process.exit(0);
+}
+
+// ---------- the live agent (SPEC §9): snapshot -> ask -> validate -> apply; the page re-grades and reports back ----------
+const TITLES = { G1: 'phyllotaxis bloom', G2: 'spiral ribbon', G3: 'terrain + slope scatter', G4: 'drape (simulation zone)', G5: 'captured splats (Niantic SPZ samples)', G6: 'rockfall (Bullet rigid bodies)' };
+let lastVerdicts = [];
+let agentPatch = null;   // { scene, ops }: the agent's x3d_patch, applied to every export of that scene until it is rebuilt
+async function applyChanges(changes, patch = []) {
+  if (patch.length) { agentPatch = { scene: state.scene, ops: [...(agentPatch && agentPatch.scene === state.scene ? agentPatch.ops.filter((o) => !patch.some((p) => p.node === o.node && p.field === o.field)) : []), ...patch] }; emit('status', status()); }
+  if (!changes.length) return;
+  if (state.mode === 'live') { for (const c of changes) await op({ op: 'set', name: c.name, value: c.value }); return; }
+  const presets = baked(state.scene, 'presets').presets, cur = (simParams || presets[0]).params;
+  const want = cur.map((q) => changes.find((c) => c.name === q.name)?.value ?? q.value), p = presets.find((x) => x.params.every((q, i) => Math.abs(q.value - want[i]) < 1e-3));
+  if (!p) throw new Error('simulated mode: no baked preset for that change');
+  simParams = p; state.params = p.params; emit('status', status());
+}
+const agent = makeAgent({
+  root: ROOT, cacheDir: CACHE, apply: applyChanges,
+  snapshot: async () => {
+    const sim = state.mode !== 'live', presets = sim ? baked(state.scene, 'presets').presets : null, params = sim ? (simParams || presets[0]).params : state.params;
+    const doc = (await op({ op: 'x3d' })).x3d, behaviour = [...doc.matchAll(/<(TimeSensor|\w+Interpolator) DEF="([^"]+)"/g)].map((m) => ({ type: m[1], def: m[2] }));
+    return { scene: state.scene, title: TITLES[state.scene], sha: sha(state.scene + '|' + pkey(params) + '|' + JSON.stringify(agentPatch)), params, presets, verdicts: lastVerdicts, behaviour };
+  },
+});
+async function agentOp(req) {
+  const curParams = () => (state.mode === 'live' ? state.params : (simParams || baked(state.scene, 'presets').presets[0]).params);
+  if (req.op === 'agent-info') return agent.info(state.scene, curParams());
+  if (req.op === 'agent-tick') { const r = await agent.tick({ escalate: !!req.escalate }); emit('agent', r); return { tick: r }; }
+  if (req.op === 'agent-validate') { const params = state.mode === 'live' ? state.params : (simParams || baked(state.scene, 'presets').presets[0]).params; return { result: agent.validate(String(req.text || '').slice(0, 20000), params, { cooling: agent.steer(state.scene, params).cooling }) }; }
+  if (req.op === 'agent-critique') { const r = await agent.critique(req); emit('agent', r); return { critique: r }; }
+  if (req.op === 'agent-verdict') { if (!Array.isArray(req.rows) || req.rows.length > 40) throw new Error('rows'); lastVerdicts = req.rows.filter((x) => Array.isArray(x) && x.length === 2).map(([a, b]) => [String(a).slice(0, 60), String(b).slice(0, 30)]); if (Number.isInteger(req.tick)) agent.verdict(req.tick, lastVerdicts); return {}; }
+  if (req.op === 'tripwire') return tripwire();
+  if (req.op === 'x3dom-census') return x3domCensus(req);
+  if (req.op === 'tour-save') {   // the page's scene x witness matrix; kept as latest and as a dated copy
+    const t = req.tour; if (!t || !Array.isArray(t.scenes) || t.scenes.length > SCENES.length) throw new Error('tour');
+    const txt = JSON.stringify(t); if (txt.length > 2e6) throw new Error('tour too large');
+    mkdirSync(join(CACHE, 'tours'), { recursive: true }); writeFileSync(join(CACHE, 'tour-latest.json'), txt); const rd = join(CACHE, 'replay', String(Math.floor(t.started))); if (existsSync(rd)) writeFileSync(join(rd, 'tour.json'), txt);
+    writeFileSync(join(CACHE, 'tours', `tour-${new Date(t.started).toISOString().replace(/[:.]/g, '-')}.json`), txt); return { saved: 'cache/tour-latest.json' };
+  }
+  if (req.op === 'replay-save') {   // one scene of a tour, for the static replay: the exported X3D and Blender's own shot
+    if (!SCENES.includes(req.scene) || !Number.isFinite(req.stamp) || typeof req.x3d !== 'string' || req.x3d.length > 64e6 || typeof req.shot !== 'string' || req.shot.length > 4e6) throw new Error('replay');
+    const dir = join(CACHE, 'replay', String(Math.floor(req.stamp))); mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, req.scene + '.x3d'), req.x3d); writeFileSync(join(dir, req.scene + '-shot.png'), Buffer.from(req.shot, 'base64')); return { saved: dir.slice(ROOT.length + 1) };
+  }
+  if (req.op === 'tour-latest') { try { return { tour: JSON.parse(readFileSync(join(CACHE, 'tour-latest.json'), 'utf8')) }; } catch { return { tour: null }; } }
+  throw new Error('unknown op ' + req.op);
+}
+/** The x3dom bring-up-to-date census (SPEC §4): per scene, what x3dom 1.8.3 does not know, ranked into a short patch list. */
+function x3domCensus({ scene, census, version }) {
+  if (!SCENES.includes(scene) || !census || typeof census.nodes !== 'object' || typeof census.unknownFields !== 'object') throw new Error('census');
+  const f = join(CACHE, 'x3dom-census.json'); let all = {}; try { all = JSON.parse(readFileSync(f, 'utf8')); } catch { /* first */ }
+  all.scenes = { ...(all.scenes || {}), [scene]: { when: new Date().toISOString(), version: String(version).slice(0, 20), nodes: census.nodes, unknownFields: census.unknownFields } };
+  const rank = new Map(), bump = (k, kind, n, prio) => { const r = rank.get(k) || { item: k, kind, uses: 0, scenes: [], priority: prio || null }; r.uses += n; if (!r.scenes.includes(this_scene)) r.scenes.push(this_scene); rank.set(k, r); };
+  let this_scene;
+  for (const [sid, c] of Object.entries(all.scenes)) { this_scene = sid; for (const [k, v] of Object.entries(c.nodes)) if (!v.known) bump(k, 'node', v.count, v.priority); for (const [k, n] of Object.entries(c.unknownFields)) bump(k, 'field', n); }
+  const order = { 'X3D 4.0 PBR': 0, 'HAnim 2': 1, Sound: 2 };
+  all.patchList = [...rank.values()].sort((a, b) => (order[a.priority] ?? 9) - (order[b.priority] ?? 9) || (a.kind === 'node' ? 0 : 1) - (b.kind === 'node' ? 0 : 1) || b.uses - a.uses).slice(0, 20);
+  all.note = 'x3dom 1.8.3 from npm, not the hagopjay 1.8.4-dev fork; fields = attributes in the document that the x3dom node does not declare (_vf/_cf).';
+  writeFileSync(f, JSON.stringify(all, null, 1)); return { saved: 'cache/x3dom-census.json', patchList: all.patchList };
+}
+/** Witness 8: no key-shaped string in any tracked byte, and the hook blocks a planted fake key (its failing control). */
+function tripwire() {
+  const run = (cmd, args, opts = {}) => new Promise((ok) => execFile(cmd, args, { cwd: ROOT, timeout: 60000, ...opts }, (err, out, errout) => ok({ code: err ? (err.code ?? 1) : 0, out: String(out), err: String(errout) })));
+  return (async () => {
+    const tracked = await run('git', ['grep', '-I', '-c', '-E', 'nvapi-[A-Za-z0-9_-]{20,}']);
+    const hook = await run('git', ['config', '--get', 'core.hooksPath']);
+    const ctl = await run('bash', [join(ROOT, 'tools', 'tripwire-control.sh')]);
+    const m = (ctl.out.match(/^CONTROL (.*)$/m) || [])[1];
+    return { trackedHits: tracked.code === 0 ? tracked.out.trim().split('\n') : [], hooksPath: hook.out.trim() || null, control: m ? JSON.parse(m) : { error: (ctl.err || ctl.out).trim().split('\n').slice(-3).join(' ') } };
+  })();
+}
+
+// ---------- http ----------
+const TYPES = { '.json': 'application/json', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.png': 'image/png' };
+function serve() {
+  http.createServer(async (q, r) => {
+    const url = new URL(q.url, 'http://x'), p = url.pathname;
+    if (![`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(q.headers.host)) { r.writeHead(403); return r.end('host not allowed'); }   // DNS rebinding
+    const send = (code, body, type = 'application/json') => { r.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' }); r.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
+    try {
+      if (p === '/api/events') {
+        r.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+        clients.add(r); r.write(`event: status\ndata: ${JSON.stringify(status())}\n\n`); q.on('close', () => clients.delete(r)); return;
+      }
+      if (p === '/api/status') return send(200, { ...status(), cam: camFor(state.scene) });
+      if (p.startsWith('/api/usda/')) { const f = usdaBySha.get(p.slice(10)); if (!f) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'inline; filename="scene.usda"' }); return r.end(readFileSync(f)); }
+      if (p === '/api/cmd' && q.method === 'POST') {
+        let body = ''; for await (const c of q) body += c;
+        try { return send(200, { ok: true, ...(await op(JSON.parse(body))) }); } catch (e) { return send(200, { ok: false, error: e.message, mode: state.mode }); }
+      }
+      if (TEST && p === '/api/test/freeze') { state.frozen = url.searchParams.get('on') !== '0'; emit('status', status()); return send(200, { frozen: state.frozen }); }
+      if (p.startsWith('/splat/')) {   // G5's SPZ captures, by allow-listed name only (no paths from the request reach the disk)
+        const n = p.slice(7), f = SPZ_FILES[n]; if (!f || !existsSync(f)) return send(404, 'no such capture', 'text/plain');
+        r.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'max-age=3600' }); return r.end(readFileSync(f));
+      }
+      if (p.startsWith('/lib/')) { const n = p.slice(5); if (!LIBS[n]) return send(404, 'no'); return send(200, lib(n), TYPES[extname(n)] || 'text/plain'); }
+      const f = join(ROOT, 'page', p === '/' ? 'index.html' : p.replace(/^\/+/, ''));
+      if (!f.startsWith(join(ROOT, 'page')) || !existsSync(f)) return send(404, 'not found', 'text/plain');
+      return send(200, readFileSync(f), TYPES[extname(f)] || 'application/octet-stream');
+    } catch (e) { send(500, { ok: false, error: e.message }); }
+  }).listen(PORT, '127.0.0.1', () => console.log(`hub on http://127.0.0.1:${PORT}${TEST ? ' (test routes on)' : ''}`));
+  connect();
+}
+
+process.on('uncaughtException', (e) => console.log('uncaught (hub stays up):', e.stack || e));
+if (process.argv.includes('--bake')) bake().catch((e) => { console.error(e.message); process.exit(1); });
+else serve();

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# every commit about to leave, plus the tip's whole tree
+here="$(cd "$(dirname "$0")/.." && pwd)"; z=0000000000000000000000000000000000000000
+while read -r lref lsha rref rsha; do
+  [ "$lsha" = "$z" ] && continue
+  if [ "$rsha" = "$z" ]; then range="$lsha"; else range="$rsha..$lsha"; fi
+  { git log -p --no-color "$range"; git grep -I -h -e '' "$lsha" 2>/dev/null; } | "$here/tripwire.sh" || exit 1
+done
+exit 0

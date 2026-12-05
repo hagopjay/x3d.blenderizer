@@ -51,7 +51,8 @@ export function init({ api, refresh, Referee, S, drawGraph, $ }) {
     $('tour-x').onclick = () => (box.hidden = true);
   }
 
-  async function show() { box.hidden = false; if (!tour) { const r = await api({ op: 'tour-latest' }).catch(() => null); tour = r && r.tour; } draw(); }
+  async function show() { if (!box.hidden) { box.hidden = true; return; } box.hidden = false;   // the header button toggles
+    if (!tour) { const r = await api({ op: 'tour-latest' }).catch(() => null); tour = r && r.tour; } draw(); }
 
   async function run() {
     if (running) return; running = true; S.touring = true; $('tour-run').disabled = true; box.hidden = false;   // S.touring holds the agent's timer

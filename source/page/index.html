@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blenderizer v2</title>
+<link rel="stylesheet" href="style.css">
+<script>
+  // every WebGL canvas keeps its drawing buffer, so the referee can read what an engine actually drew
+  (() => { const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, o) { return g.call(this, t, /webgl/.test(t) ? { ...(o || {}), preserveDrawingBuffer: true } : o); }; })();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/x_ite@16.9.0/dist/x_ite.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/babylonjs@9.32.0/babylon.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/babylonjs-loaders@9.32.0/babylonjs.loaders.min.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"}}</script>
+</head>
+<body>
+<header>
+  <div class="brand"><b>Blenderizer</b> <span>v2 · the Loom Room</span></div>
+  <label id="scene-name">Scene <select id="scene-sel"><option value="G1">G1 · phyllotaxis bloom</option><option value="G2">G2 · spiral ribbon</option><option value="G3">G3 · terrain + slope scatter</option><option value="G4">G4 · drape (simulation zone)</option><option value="G5">G5 · captured splats (Niantic samples)</option><option value="G6">G6 · rockfall (Bullet rigid bodies)</option></select></label>
+  <div id="mode" class="mode">connecting…</div>
+  <div id="agent-pill" class="agent-pill">agent: …</div><button id="fire-now">fire now</button><button id="escalate">escalate</button>
+  <div id="verdict" class="verdict">referee: waiting</div>
+  <button id="angles" title="each engine tile from its own angle, or all four from Blender's camera">angles</button><button id="tour-run" title="every scene: rebuild in Blender, all witnesses, all failing controls">run tour</button><button id="tour-show">scoreboard</button>
+</header>
+<main>
+  <section class="tile a" id="tA">
+    <h2><span class="dot"></span>A · Blender <em id="blender-ver"></em></h2>
+    <div class="a-body">
+      <div id="gwrap"><svg id="graph" aria-label="Geometry-node graph, read-only mirror"></svg></div>
+      <div class="a-side">
+        <div id="params"></div>
+        <img id="shot" alt="Blender's own render of the scene from the shared camera">
+        <div class="cap">Blender's own render (Workbench, flat) from the referee camera</div>
+      </div>
+    </div>
+  </section>
+  <section class="tile eng" id="tB"><h2><span class="dot"></span>B · X_ITE <em>X3D reference</em></h2><x3d-canvas id="xite" splashScreen="false" contextMenu="false" notifications="false"></x3d-canvas><div class="foot" id="fB"></div></section>
+  <section class="tile eng" id="tC"><h2><span class="dot"></span>C · Babylon <em>glTF from the bridge</em></h2><canvas id="bab"></canvas><div class="foot" id="fC"></div></section>
+  <section class="tile eng" id="tD"><h2><span class="dot"></span>D · three.js <em>x3d.threejs bridge</em></h2><canvas id="three"></canvas><div class="foot" id="fD"></div></section>
+  <section class="tile eng" id="tE"><h2><span class="dot"></span>E · x3d.wgpu <em>Rust · WebGPU</em></h2><canvas id="wgpu"></canvas><div class="foot" id="fE"></div></section>
+  <section class="tile g" id="tG"><h2><span class="dot"></span>G · Referee</h2><div id="wit"></div><div class="ctl"><button id="run-wit">Run witnesses</button><button id="run-ctl">Run failing controls</button></div></section>
+  <section class="tile usd" id="tF"><h2><span class="dot"></span>F · OpenUSD <em id="usd-meta"></em></h2><div id="usd"><div id="usd-sum"></div><div class="usd-cols"><pre id="usd-tree"></pre><pre id="usd-text"></pre></div></div></section>
+  <section class="tile agent" id="tI"><h2><span class="dot"></span>I · Agent <em>model replies are opinions; the referee gives verdicts</em></h2><div id="ticker"></div></section>
+  <section class="tile ribbon" id="tX"><h2><span class="dot"></span>x3dom ribbon <em>1.8.3 beside X_ITE, shown not graded</em><button id="x3dom-now" class="tab">frame now</button></h2><div id="ribbon"></div><div id="census">census after the first frame</div><iframe id="x3dom-frame" src="x3dom.html" title="x3dom renderer" tabindex="-1"></iframe></section>
+  <section class="tile dock" id="tH"><h2><span class="dot"></span>H · Endpoints <em>what each would receive; nothing is sent</em></h2><div id="dock"></div></section>
+</main>
+<div id="probe-wrap" aria-hidden="true"><x3d-canvas id="probe" splashScreen="false" contextMenu="false" notifications="false"></x3d-canvas></div>
+<canvas id="conv-unused" hidden></canvas>
+<script type="module" src="app.mjs"></script>
+</body>
+</html>

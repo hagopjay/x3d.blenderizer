@@ -4,11 +4,11 @@
 
 Blenderizer drives a real Blender 5.3 through six geometry-node scenes (G1–G6). It exports each one to X3D with [X3D Blender I/O](https://github.com/hagopjay/x3d-blender-io), and has a referee check that independent engines draw and play the same thing.
 
-This page is a **recording** of one such tour, taken on 2026-12-04 with Blender running. Blender is not running when you open it.
+This page is a **recording** of one such tour, taken on 2026-12-05 with Blender running. Blender is not running when you open it.
 
 ## What is recorded and what runs live
 
-| | Recorded on 2026-12-04 | Runs live in your browser |
+| | Recorded on 2026-12-05 | Runs live in your browser |
 |---|---|---|
 | Each scene's exported X3D | ✓ | |
 | Blender's own flat render of each scene | ✓ | |
@@ -20,19 +20,28 @@ This page is a **recording** of one such tour, taken on 2026-12-04 with Blender 
 ## The recorded tour, in numbers
 
 - Live Blender 5.3.0, six scenes.
-- **35/35** witness verdicts agree.
-- **41/41** planted faults caught by their failing controls.
+- **36/36** witness verdicts agree.
+- **42/42** planted faults caught by their failing controls.
+- New since the first recording: witness **12b** (Babylon replays G6's Bullet rockfall through the bridge's glTF, held to the same 1e-4 m / 0.05° tolerance as x3d.wgpu) and its control **12bc**.
 - 3 rows are shown but not counted:
   - G5 witness 1 and 6c are skipped: G5 holds Gaussian splats, which Blender can't render, and it has no mesh to corrupt.
   - G6 12L is logged by design: it compares a second physics solver, not graded.
-- The tour took 36 s because the hub served exports and shots from its cache where an earlier run had made them. A cold tour takes longer.
+- The tour was fast because the hub served exports and shots from its cache where an earlier run had made them. A cold tour takes longer.
 
 Engines graded in the recording: X_ITE, the x3d.threejs bridge, Babylon (through glTF from that bridge), and x3d.wgpu (Rust + WebGPU). Also graded: an OpenUSD round trip through Blender's USD importer. Hover any scoreboard cell for that witness's own numbers.
+
+## The source
+
+`source/` holds the live system as of 2026-12-05, as one snapshot: the hub (`source/hub`, Node), the Blender link add-on
+(`source/addon`), the live page with its four engines, referee, agent tile and look panels (`source/page`), the six scenes'
+bakes (`source/scenes`) and the replay builder (`source/tools`). Start with `source/README.md` (how to run it) and
+`source/SPEC.md`. It needs a local Blender 5.3 with X3D Blender I/O, and sibling checkouts named in `source/hub/hub.mjs`
+(x3d.loom for the three.js bridge, an x3d.wgpu web build). The NVIDIA key is never in the repository: the hub reads it from a
+gitignored `config.local.json` (see `config.local.example.json`); without one the agent runs scripted.
 
 ## What is not here
 
 - **G5's splat captures (SPZ).** They are third-party sample files whose licence wasn't checked, so they aren't shipped; that scene's X3D points at `not-shipped.spz`.
-- **The source** of the hub, the Blender link and the live page. It isn't published.
 - **Witness 8's details.** It is about the recording machine's key handling, so only its verdict is shown.
 
 ## Not checked

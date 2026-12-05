@@ -66,6 +66,7 @@ header .mode { margin-left: 0; } #fire-now:disabled { opacity: .45; cursor: defa
 #x3dom-frame { position: fixed; left: -10000px; top: 0; width: 256px; height: 256px; border: 0; }
 /* the tour scoreboard: a drawer over the right side, so Blender and the engines stay in view while it fills in */
 #tour { position: fixed; top: 44px; right: 0; bottom: 0; width: min(760px, 100vw); background: #101217f2; border-left: 1px solid var(--line); z-index: 50; display: flex; flex-direction: column; padding: 10px 14px; gap: 8px; box-shadow: -12px 0 30px #0008; }
+#tour[hidden] { display: none; }   /* the display: flex above outranks the browser's own [hidden] rule */
 .tour-head { display: flex; gap: 12px; align-items: center; } .tour-head b { font-size: 16px; } .tour-head .mode { margin-left: 0; font-size: 11px; }
 .tour-when { color: var(--mute); margin-right: auto; }
 .tour-big { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
@@ -81,3 +82,16 @@ header .mode { margin-left: 0; } #fire-now:disabled { opacity: .45; cursor: defa
 #tour td.skip { background: #1d2026; color: var(--mute); } #tour td.none { color: #3a3f48; }
 .tour-note { color: var(--mute); font-size: 11px; margin: 0; }
 @media (prefers-reduced-motion: no-preference) { #tour td.c { transition: background .3s; } }
+/* per-tile view caption and the look panels (tiles C and E) */
+.view { position: absolute; right: 8px; bottom: 6px; color: var(--mute); font-size: 10.5px; background: #0009; padding: 1px 6px; border-radius: 4px; pointer-events: none; }
+#angles.on { border-color: var(--acc); color: var(--acc); }
+.look-btn { margin-left: 6px; } h2 .tab + .look-btn, h2 .look-btn + .tab { margin-left: 6px; }
+.look { position: absolute; top: 30px; right: 6px; width: 214px; max-height: calc(100% - 60px); overflow: auto; z-index: 3; background: #121419e8; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font-size: 11px; display: grid; gap: 3px; box-shadow: 0 6px 20px #0008; }
+.look[hidden] { display: none; }
+.look label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.look label.sl { display: grid; grid-template-columns: 1fr auto; gap: 0 6px; }
+.look label.sl input, .look label.sl select { grid-column: 1 / -1; width: 100%; }
+.look select { background: var(--tile); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; font: inherit; }
+.look .off { opacity: .4; pointer-events: none; }
+.look-master { display: flex; gap: 6px; margin-bottom: 4px; } .look-master button { flex: 1; font-size: 11px; padding: 2px 6px; } .look-master button.on { border-color: var(--acc); color: var(--acc); }
+.look-info { margin: 4px 0 0; color: var(--mute); font-size: 10px; line-height: 1.35; }

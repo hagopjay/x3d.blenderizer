@@ -1,0 +1,9 @@
+config.local.json
+dist-local/
+cache/
+node_modules/
+.DS_Store
+out/
+__pycache__/
+vendor/
+dist-replay/

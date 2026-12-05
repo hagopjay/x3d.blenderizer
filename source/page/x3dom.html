@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>x3dom ribbon frame</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/x3dom@1.8.3/x3dom.css">
+<style>html, body { margin: 0; background: #000; } x3d { width: 256px; height: 256px; display: block; border: 0; } .x3dom-logContainer, .x3dom-progress { display: none !important; }</style>
+</head>
+<body>
+<x3d id="x3d" width="256px" height="256px" showStat="false" showLog="false"><scene id="scene"></scene></x3d>
+<script>
+// The x3dom ribbon (SPEC §4): one frame of the current document in x3dom 1.8.3 (npm; not the hagopjay 1.8.4-dev fork), plus a
+// census of which nodes and fields x3dom knows. Isolated in this iframe because x3dom takes over globals and the page's DOM.
+// The X3D (XML) is rebuilt as DOM elements, since the HTML parser would mangle self-closing tags.
+const PRIORITY = { PhysicalMaterial: 'X3D 4.0 PBR', EnvironmentLight: 'X3D 4.1 light', Tangent: 'X3D 4.1', HAnimHumanoid: 'HAnim 2', HAnimJoint: 'HAnim 2', HAnimSegment: 'HAnim 2', HAnimSite: 'HAnim 2', HAnimMotion: 'HAnim 2', Sound: 'Sound', SpatialSound: 'Sound', AudioClip: 'Sound', ListenerPointSource: 'Sound', GaussianSplats: 'X3D 4.1 splats' };
+const SKIP_ATTR = /^(DEF|USE|containerField|class|id|xmlns.*|xsd:.*)$/i;
+let started = false;
+function build(xml) {
+  const src = new DOMParser().parseFromString(xml.replace(/<!DOCTYPE[^>]*>/, ''), 'application/xml'), scene = document.getElementById('scene');
+  const copy = (from, to) => { for (const c of from.children) { if (c.tagName === 'ROUTE' || c.tagName === 'meta') { if (c.tagName === 'ROUTE') { const r = document.createElement('route'); for (const a of c.attributes) r.setAttribute(a.name, a.value); to.append(r); } continue; } const e = document.createElement(c.tagName); for (const a of c.attributes) e.setAttribute(a.name, a.value); e.dataset.tag = c.tagName; to.append(e); copy(c, e); } };
+  scene.textContent = ''; copy(src.getElementsByTagName('Scene')[0], scene);
+}
+function census() {
+  const nodes = {}, fields = {};
+  for (const e of document.querySelectorAll('#scene [data-tag]')) {
+    const tag = e.dataset.tag, known = !!(x3dom.nodeTypes && x3dom.nodeTypes[tag]), n = e._x3domNode;
+    const row = nodes[tag] || (nodes[tag] = { count: 0, known, priority: PRIORITY[tag] || null }); row.count++;
+    if (!n || e.getAttribute('USE')) continue;
+    const have = new Set([...Object.keys(n._vf || {}), ...Object.keys(n._cf || {})].map((k) => k.toLowerCase()));
+    for (const a of e.attributes) { if (SKIP_ATTR.test(a.name) || a.name.startsWith('data-')) continue; if (!have.has(a.name.toLowerCase())) { const k = tag + '.' + a.name; fields[k] = (fields[k] || 0) + 1; } }
+  }
+  return { nodes, unknownFields: fields };
+}
+async function frame() {
+  const x = document.getElementById('x3d');
+  for (let i = 0; i < 100 && !(x.runtime && x.runtime.canvas); i++) await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 600));   // let textures and the first frames settle
+  try { return x.runtime.getScreenshot(); } catch (e) { return null; }
+}
+addEventListener('message', async (ev) => {
+  if (ev.origin !== location.origin || !ev.data || ev.data.type !== 'x3dom-load') return;
+  const t0 = performance.now();
+  try {
+    build(ev.data.xml);
+    if (!started) { started = true; await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/x3dom@1.8.3/x3dom.js'; s.onload = ok; s.onerror = () => no(new Error('x3dom did not load')); document.head.append(s); }); x3dom.reload(); }
+    else x3dom.reload();
+    const png = await frame();
+    parent.postMessage({ type: 'x3dom-done', id: ev.data.id, png, census: census(), version: (x3dom.versionInfo && x3dom.versionInfo.version) || '1.8.3', ms: performance.now() - t0 }, location.origin);
+  } catch (e) { parent.postMessage({ type: 'x3dom-done', id: ev.data.id, error: e.message }, location.origin); }
+});
+parent.postMessage({ type: 'x3dom-ready' }, location.origin);
+</script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# staged content only (what this commit would record)
+git diff --cached --no-color -U0 | grep '^+' | "$(cd "$(dirname "$0")/.." && pwd)/tripwire.sh"

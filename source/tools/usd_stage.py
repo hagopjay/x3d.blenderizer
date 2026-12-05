@@ -22,10 +22,18 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdValidation
+import numpy as np
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdValidation, UsdVol, Vt
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "addon", "blenderizer_link"))
+import spzlite  # noqa: E402  (the link's v2/v3 reader; no bpy needed)
 
 base_path, x3d_path, out_dir, sha = sys.argv[1:5]
 corrupt = "--corrupt" in sys.argv
+SPZ = {}
+for i, a in enumerate(sys.argv):
+    if a == "--spz" and i + 1 < len(sys.argv):
+        k, v = sys.argv[i + 1].split("=", 1); SPZ[k] = v
 tag = ".corrupt" if corrupt else ""
 
 def nums(s, d=None):
@@ -76,7 +84,15 @@ if coll is not None:
             "routedTo": next((routes[(name, f)] for f in ("position", "position_changed", "orientation", "orientation_changed") if (name, f) in routes), None),
         })
 
-# ---------- compose: root -> [physics, base] ----------
+# ---------- X3D 4.1 GaussianSplats (url to an allow-listed .spz), with the DEF of the Transform holding it ----------
+parent = {c: p for p in root.iter() for c in p}
+x3d_splats = []
+for g in root.iter("GaussianSplats"):
+    url = (re.findall(r'"([^"]+)"', g.get("url", "")) or [g.get("url", "").strip("'\" ")])[0]
+    up = parent.get(g)
+    x3d_splats.append({"def": g.get("DEF"), "url": url, "parent": up.get("DEF") if up is not None else None, "file": SPZ.get(url)})
+
+# ---------- compose: root -> [physics, splats, base] ----------
 base = Sdf.Layer.FindOrOpen(base_path)
 root_path = os.path.join(out_dir, sha + tag + ".stage.usda")
 phys_path = os.path.join(out_dir, sha + tag + ".physics.usda")
@@ -89,6 +105,11 @@ for k in ("upAxis", "metersPerUnit", "startTimeCode", "endTimeCode", "timeCodesP
 rl.comment = "Blenderizer stage: composed from layers; strongest first"
 subs = [os.path.relpath(os.path.abspath(base_path), os.path.abspath(out_dir))]   # sublayer paths resolve against the root layer
 written = {}
+splat_path = os.path.join(out_dir, sha + tag + ".splats.usdc")   # binary crate: 500k splats as text would be ~100 MB
+if x3d_splats:
+    sl = Sdf.Layer.CreateNew(splat_path) if not os.path.exists(splat_path) else Sdf.Layer.FindOrOpen(splat_path)
+    sl.Clear()
+    subs.insert(0, os.path.basename(splat_path))
 if x3d_phys:
     pl = Sdf.Layer.CreateNew(phys_path) if not os.path.exists(phys_path) else Sdf.Layer.FindOrOpen(phys_path)
     pl.Clear()
@@ -162,6 +183,63 @@ if x3d_phys:
         written[b["name"]]["colliders"] = len(meshes)
     pl.Save()
 
+# ---------- splats: X3D GaussianSplats -> UsdVolParticleField3DGaussianSplat (OpenUSD 26.08) ----------
+splat_check = None
+if x3d_splats:
+    stage.SetEditTarget(Usd.EditTarget(sl))
+    rows, bad = [], []
+    for g in x3d_splats:
+        r = {"def": g["def"], "url": g["url"], "parent": g["parent"]}
+        if not g["file"]:
+            r["error"] = "no allow-listed file for " + g["url"]; bad.append(r["error"]); rows.append(r); continue
+        c = spzlite.decode(open(g["file"], "rb").read(), full=True)
+        host = next((p for p in stage.Traverse() if p.GetCustomDataByKey("x3d_DEF") == g["parent"]), None)
+        if host is None:
+            r["error"] = "no prim for Transform " + str(g["parent"]); bad.append(r["error"]); rows.append(r); continue
+        path = host.GetPath().AppendChild(g["def"] or "Splats")
+        gs = UsdVol.ParticleField3DGaussianSplat.Define(stage, path)
+        P = c.positions.astype(np.float32)
+        if corrupt:
+            P = P + np.array([0.5, 0, 0], np.float32)   # control 19c: every splat moved 0.5 along x in the layer
+        gs.CreatePositionsAttr(Vt.Vec3fArray.FromNumpy(P))
+        q = c.rotations.astype(np.float32)   # x y z w, as X3D's GaussianSplats orders them
+        gs.CreateOrientationsAttr(Vt.QuatfArray([Gf.Quatf(float(w), float(x), float(y), float(z)) for x, y, z, w in q]))
+        gs.CreateScalesAttr(Vt.Vec3fArray.FromNumpy(c.scales.astype(np.float32)))   # linear standard deviations
+        gs.CreateOpacitiesAttr(Vt.FloatArray.FromNumpy(c.opacities.astype(np.float32)))   # 0..1 after the sigmoid
+        shc = np.concatenate([c.sh, c.sh_rest], 1).reshape(-1, 3).astype(np.float32)   # per splat: DC then the rest
+        gs.CreateRadianceSphericalHarmonicsDegreeAttr(int(c.degree))   # the schema's fallback is 3: always authored
+        gs.CreateRadianceSphericalHarmonicsCoefficientsAttr(Vt.Vec3fArray.FromNumpy(shc))
+        gs.CreateExtentAttr(Vt.Vec3fArray([Gf.Vec3f(*P.min(0).tolist()), Gf.Vec3f(*P.max(0).tolist())]))
+        prim = gs.GetPrim()
+        prim.SetCustomDataByKey("x3d_DEF", g["def"] or ""); prim.SetCustomDataByKey("x3d_node", "GaussianSplats")
+        prim.CreateAttribute("x3d:url", Sdf.ValueTypeNames.String, custom=True).Set(g["url"])
+        r.update({"prim": str(path), "count": int(c.n), "degree": int(c.degree), "spzVersion": int(c.version)})
+        rows.append(r)
+    sl.Save()
+    # read back from a FRESH open of the composed stage: what any USD reader would get
+    rb = Usd.Stage.Open(rl.identifier)
+    rng = np.random.default_rng(7)
+    for r in rows:
+        if "prim" not in r:
+            continue
+        g = next(x for x in x3d_splats if x["def"] == r["def"])
+        c = spzlite.decode(open(g["file"], "rb").read(), full=True)
+        gs = UsdVol.ParticleField3DGaussianSplat(rb.GetPrimAtPath(r["prim"]))
+        P = np.asarray(gs.GetPositionsAttr().Get()); O = np.asarray(gs.GetOpacitiesAttr().Get()); Sc = np.asarray(gs.GetScalesAttr().Get())
+        Q = gs.GetOrientationsAttr().Get(); deg = gs.GetRadianceSphericalHarmonicsDegreeAttr().Get()
+        idx = rng.choice(c.n, min(2000, c.n), replace=False)
+        q_err = max(min(np.abs(np.array([Q[i].GetImaginary()[0], Q[i].GetImaginary()[1], Q[i].GetImaginary()[2], Q[i].GetReal()]) - s * c.rotations[i]).max() for s in (1, -1)) for i in map(int, idx[:300]))
+        med = [float(np.sort(P[:, k])[len(P) // 2]) for k in range(3)]
+        med0 = [float(np.sort(c.positions[:, k])[c.n // 2]) for k in range(3)]
+        r.update({"readCount": int(len(P)), "readDegree": int(deg), "posErr": float(np.abs(P[idx] - c.positions[idx]).max()),
+                  "opacityErr": float(np.abs(O[idx] - c.opacities[idx]).max()), "scaleRelErr": float((np.abs(Sc[idx] - c.scales[idx]) / c.scales[idx]).max()),
+                  "quatErr": float(q_err), "medianShift": float(max(abs(a - b) for a, b in zip(med, med0))),
+                  "layer": [os.path.basename(x.layer.identifier) for x in rb.GetPrimAtPath(r["prim"]).GetAttribute("positions").GetPropertyStack(Usd.TimeCode.Default())]})
+        ok = r["readCount"] == c.n and r["readDegree"] == c.degree and r["posErr"] < 1e-5 and r["opacityErr"] < 1e-6 and r["scaleRelErr"] < 1e-6 and r["quatErr"] < 1e-6
+        if not ok:
+            bad.append("%s: count %d/%d, degree %d/%d, worst position %.3g, quaternion %.3g" % (r["def"], r["readCount"], c.n, r["readDegree"], c.degree, r["posErr"], r["quatErr"]))
+    splat_check = {"ok": not bad, "bad": bad, "rows": rows, "schema": "UsdVolParticleField3DGaussianSplat"}
+
 # ---------- read back (witness 18) ----------
 check = None
 if x3d_phys:
@@ -210,8 +288,9 @@ for l in stage.GetLayerStack(includeSessionLayers=False):
         for c in spec.nameChildren:
             prims += 1; props += len(c.properties); walk(c)
     walk(l.pseudoRoot)
-    role = "root (stage metadata, sublayer list)" if l == rl else ("UsdPhysics, written by the hub" if l.identifier.endswith(".physics.usda") else "x3d.nVidia's translation")
-    layers.append({"name": os.path.basename(l.identifier), "role": role, "primSpecs": prims, "propertySpecs": props, "bytes": len(l.ExportToString())})
+    role = "root (stage metadata, sublayer list)" if l == rl else ("UsdPhysics, written by the hub" if l.identifier.endswith(".physics.usda") else "Gaussian splats (ParticleField3DGaussianSplat), written by the hub" if l.identifier.endswith(".splats.usdc") else "x3d.nVidia's translation")
+    size = os.path.getsize(l.realPath) if l.realPath and os.path.exists(l.realPath) else None
+    layers.append({"name": os.path.basename(l.identifier), "role": role, "primSpecs": prims, "propertySpecs": props, "bytes": size})
 
 prims, counts = [], {"types": {}, "schemas": {}, "timeSampled": 0, "variantSets": 0, "instanceable": 0, "materialBound": 0, "customData": 0}
 for p in stage.Traverse():
@@ -245,11 +324,11 @@ for p in stage.Traverse():
 
 # OpenUSD's validators on the COMPOSED stage (witness 10 runs them on x3d.nVidia's layer alone); includes UsdPhysics' own
 validation = None
-if x3d_phys:
+if x3d_phys or x3d_splats:
     vals = UsdValidation.ValidationRegistry().GetOrLoadAllValidators()
     errs = UsdValidation.ValidationContext(vals).Validate(stage)
     validation = {"validators": len(vals), "errors": [{"name": str(e.GetName()), "validator": e.GetValidator().GetMetadata().name if e.GetValidator() else None, "message": e.GetMessage()[:240]} for e in errs]}
 
 meta = {k: stage.GetRootLayer().pseudoRoot.GetInfo(k) for k in ("upAxis", "metersPerUnit", "startTimeCode", "endTimeCode", "timeCodesPerSecond") if stage.GetRootLayer().pseudoRoot.HasInfo(k)}
 print(json.dumps({"usd": ".".join(map(str, Usd.GetVersion())), "root": os.path.basename(root_path), "layers": layers, "meta": meta,
-                  "counts": counts, "prims": prims, "validation": validation, "physics": {"x3d": x3d_phys, "written": written, "check": check} if x3d_phys else None}, default=str))
+                  "counts": counts, "prims": prims, "validation": validation, "splats": splat_check, "physics": {"x3d": x3d_phys, "written": written, "check": check} if x3d_phys else None}, default=str))

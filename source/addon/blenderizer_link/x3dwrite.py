@@ -80,8 +80,8 @@ def export(cam, drop_instances=0, color_override=None, triangulate=False, scale_
         doc, census["behaviour"] = _bake_simulation(doc, sim)
     if rocks:
         doc, census["behaviour"] = _bake_rigid(doc, rocks)
-    cap = bpy.data.objects.get("G5_Captures")
-    if cap and cap.name in sc.objects:
+    cap = next((bpy.data.objects.get(n) for n in ("G5_Captures", "G10_Pantheon") if bpy.data.objects.get(n) and n in sc.objects), None)
+    if cap:
         doc, census["splats"] = _captures(doc, cap)
     if scale_heights:  # failing control for witness 3: every terrain height scaled after Blender placed the rocks
         doc = _scale_ifs_z(doc, "G3_Terrain", scale_heights)
@@ -178,22 +178,29 @@ def _captures(doc, ob):
            if getattr(it, "in_out", None) == "INPUT" and it.socket_type != "NodeSocketGeometry"}
     for name in [ob.name] + [o.name for o in bpy.data.objects if o.name.startswith("BZ_proxy_")]:
         doc = re.sub(r'\s*<Transform DEF="OB_%s"[^>]*?(/>|>.*?</Transform>)' % re.escape(name), "", doc, count=1, flags=re.S)
-    show, spin, scale, lift, gap = int(val["Show"]), math.radians(val["Spin"]), val["Scale"], val["Lift"], val["Gap"]
+    # G5 has Show (0, 1, both) and Gap; G10 one capture and Upright (Marble writes Y-down: 180 degrees about X first)
+    show, spin, scale, lift = int(val.get("Show", 2)), math.radians(val["Spin"]), val["Scale"], val["Lift"]
+    gap, upright = val.get("Gap", 0.0), int(val.get("Upright", 0))
     out, nodes = [], []
     for i, c in enumerate(ob["captures"]):
         if show != i and show != 2:
             continue
-        x = (-0.5 if i == 0 else 0.5) * gap if show == 2 else 0.0
+        x = (-0.5 if i == 0 else 0.5) * gap if show == 2 and len(ob["captures"]) > 1 else 0.0
         t = {"translation": [x, lift, 0.0], "rotation": [0.0, 1.0, 0.0, spin], "scale": [scale] * 3}
-        nodes.append('    <Transform DEF="CAP_%s" translation="%s" rotation="%s" scale="%s">\n'
-                     '      <GaussianSplats DEF="GS_%s" url=\'"%s"\'/>\n    </Transform>\n'
-                     % (c["name"], V(t["translation"]), V(t["rotation"]), V(t["scale"]), c["name"], c["spz"]))
-        # where the capture's centre should land in the world (X3D): translation + R_y(spin) * scale * median
-        mx, my, mz = (float(v) * scale for v in c["median"])
+        inner = '<GaussianSplats DEF="GS_%s" url=\'"%s"\'/>' % (c["name"], c["spz"])
+        if upright:
+            inner = '<Transform DEF="UP_%s" rotation="1 0 0 %s">%s</Transform>' % (c["name"], F(math.pi), inner)
+        nodes.append('    <Transform DEF="CAP_%s" translation="%s" rotation="%s" scale="%s">\n      %s\n    </Transform>\n'
+                     % (c["name"], V(t["translation"]), V(t["rotation"]), V(t["scale"]), inner))
+        # where the capture's centre should land in the world (X3D): translation + R_y(spin) * scale * R_x(upright) * median
+        m0 = [float(v) for v in c["median"]]
+        if upright:
+            m0 = [m0[0], -m0[1], -m0[2]]
+        mx, my, mz = (v * scale for v in m0)
         cs, sn = math.cos(spin), math.sin(spin)
         centre = [x + cs * mx + sn * mz, lift + my, -sn * mx + cs * mz]
-        out.append({"name": c["name"], "spz": c["spz"], "count": int(c["count"]), "centre": centre, **t})
-    doc = doc.replace("</Scene>", "    <!-- link-written: Niantic SPZ samples placed by GN_Captures (x3d-blender-io has no GaussianSplats) -->\n"
+        out.append({"name": c["name"], "spz": c["spz"], "count": int(c["count"]), "degree": int(c.get("degree", 3)), "decoder": c.get("decoder", "x3dnv.spz"), "centre": centre, **t})
+    doc = doc.replace("</Scene>", "    <!-- link-written: SPZ captures placed by %s (x3d-blender-io has no GaussianSplats) -->\n" % ob.name
                       + "".join(nodes) + "  </Scene>", 1)
     doc = re.sub(r'<X3D version="4\.0"', '<X3D version="4.1"', doc, count=1)
     doc = doc.replace("4.0//EN", "4.1//EN").replace("x3d-4.0.dtd", "x3d-4.1.dtd").replace("x3d-4.0.xsd", "x3d-4.1.xsd")

@@ -376,7 +376,7 @@ PROXY_N = 100000   # splats shown in Blender per capture; the export references 
 _SPZ_CODEC = _os.path.expanduser("~/Projects/x3d/work/nvidia-phase1/x3d.nVidia-spz/src")   # x3dnv.spz, checked against libspz
 
 
-def _spz_proxy(name, fname):
+def _spz_proxy(name, fname, path=None, radius=4.0):
     """A point-cloud stand-in for one capture: the PROXY_N most opaque splats within 4 units of its centre, colour from
     the SH DC term (sRGB, decoded to linear for Blender), radius from the splat's mean scale. Blender cannot draw
     Gaussians; this is for the eye and for placing it. Cached as .npz beside the hub's cache."""
@@ -385,24 +385,32 @@ def _spz_proxy(name, fname):
     z = np.load(cache) if _os.path.exists(cache) else None
     if z is not None and "M" in z.files:
         P, C, R, A, n_all, M = z["P"], z["C"], z["R"], z["A"], int(z["n_all"]), z["M"]
+        D = int(z["D"]) if "D" in z.files else 3
+        dec = str(z["dec"]) if "dec" in z.files else "x3dnv.spz"   # caches written before the degree was kept: Niantic's samples, degree 3
     else:
         import sys
         if _SPZ_CODEC not in sys.path:
             sys.path.insert(0, _SPZ_CODEC)
         from x3dnv import spz
-        with open(_os.path.join(SPZ_DIR, fname), "rb") as f:
-            c = spz.decode(f.read())
+        with open(path or _os.path.join(SPZ_DIR, fname), "rb") as f:
+            data = f.read()
+        try:
+            c, dec = spz.decode(data), "x3dnv.spz"
+        except ValueError:   # x3dnv reads version 2 only; Marble writes version 3 (a new rotation encoding)
+            from . import spzlite
+            c, dec = spzlite.decode(data), "spzlite (v3)"
         n_all = int(c.n)
+        D = int(c.degree) if hasattr(c, "degree") else int(round(c.sh.shape[1] ** 0.5)) - 1   # x3dnv: K = (degree + 1)^2 rows
         P = c.positions
         # the capture's centre as every reader can compute it: the per-axis median of ALL its splats (SPZ frame, Y-up);
         # numpy's median of an even count averages the two middle values, x3d.wgpu takes the upper one: n//2 here too
         M = np.array([np.sort(P[:, k])[n_all // 2] for k in range(3)], np.float64)
-        keep = np.where(np.linalg.norm(P - np.median(P, 0), axis=1) < 4.0)[0]
+        keep = np.where(np.linalg.norm(P - np.median(P, 0), axis=1) < radius)[0] if radius else np.arange(n_all)   # an interior keeps every splat
         keep = keep[np.argsort(-c.opacities[keep])][:PROXY_N]
         srgb = np.clip(0.5 + 0.2820948 * c.sh[keep, 0, :], 0, 1)
         P, C, R, A = P[keep].astype(np.float32), (srgb ** 2.2).astype(np.float32), c.scales[keep].mean(1).astype(np.float32), c.opacities[keep].astype(np.float32)
         _os.makedirs(_os.path.dirname(cache), exist_ok=True)
-        np.savez(cache, P=P, C=C, R=R, A=A, n_all=n_all, M=M)
+        np.savez(cache, P=P, C=C, R=R, A=A, n_all=n_all, M=M, D=D, dec=dec)
     me_name = "BZ_proxy_" + name
     if me_name in bpy.data.objects:
         bpy.data.objects.remove(bpy.data.objects[me_name], do_unlink=True)
@@ -417,7 +425,7 @@ def _spz_proxy(name, fname):
     # not linked into the scene: GN_Captures reaches it through Object Info, and the exporter (which walks the scene)
     # never sees 100k vertices it would only write for the link to delete (that made exports slow enough to time out)
     ob.use_fake_user = True
-    ob["spz"], ob["spz_count"], ob["spz_median"] = fname, n_all, [float(v) for v in M]
+    ob["spz"], ob["spz_count"], ob["spz_median"], ob["spz_degree"], ob["spz_decoder"] = fname, n_all, [float(v) for v in M], D, dec
     return ob
 
 
@@ -468,8 +476,45 @@ def build_g5():
     setm = _node(nt, "GeometryNodeSetMaterial", (1150, 0)); setm.inputs["Material"].default_value = _nebula_material()
     nt.links.new(joins.outputs[0], setm.inputs["Geometry"]); nt.links.new(setm.outputs["Geometry"], go.inputs["Geometry"])
     ob = _object("G5_Captures", ng)
-    ob["captures"] = [{"name": n, "spz": f, "count": int(p["spz_count"]), "median": list(p["spz_median"])} for (n, f), p in zip(CAPTURES, proxies)]
+    ob["captures"] = [{"name": n, "spz": f, "count": int(p["spz_count"]), "median": list(p["spz_median"]), "degree": int(p["spz_degree"]), "decoder": p["spz_decoder"]} for (n, f), p in zip(CAPTURES, proxies)]
     _show_in_viewport(ob, (0.0, 0.0, 0.4), 6.0)
+    return ob
+
+
+# ---------- G10: the Pantheon interior, a World Labs Marble capture (500k splats), stood inside ----------
+PANTHEON = _os.environ.get("BLENDERIZER_PANTHEON", _os.path.expanduser("~/Downloads/ancient-roman-pantheon-interior.spz"))
+
+
+def build_g10():
+    """G10 Pantheon: the interior of the Roman Pantheon as World Labs Marble exported it (SPZ, 500,000 splats; not
+    committed). Marble writes its worlds Y-down, so Upright turns it 180 degrees about X; Spin turns it about the
+    vertical, Scale and Lift size and raise it. Blender shows the 100k most opaque splats as points (it has no Gaussian
+    renderer); x3dwrite writes <GaussianSplats url="pantheon.spz"> so every engine gets the whole file."""
+    pr = _spz_proxy("Pantheon", "pantheon.spz", PANTHEON, None)
+    ng = _group("GN_Pantheon", [("Upright", "NodeSocketInt", 1, 0, 1), ("Spin", "NodeSocketFloat", 0.0, -180.0, 180.0),
+                                ("Scale", "NodeSocketFloat", 1.0, 0.25, 2.0), ("Lift", "NodeSocketFloat", 0.0, -3.0, 3.0)])
+    nt = ng
+    gi = _node(nt, "NodeGroupInput", (-1000, 0))
+    go = _node(nt, "NodeGroupOutput", (800, 0))
+    oi = _node(nt, "GeometryNodeObjectInfo", (-700, 250)); oi.inputs["Object"].default_value = pr; oi.transform_space = "ORIGINAL"
+    rr = _node(nt, "GeometryNodeInputNamedAttribute", (-700, 50)); rr.data_type = "FLOAT"; rr.inputs["Name"].default_value = "splat_r"
+    m2p = _node(nt, "GeometryNodeMeshToPoints", (-450, 250))
+    nt.links.new(oi.outputs["Geometry"], m2p.inputs["Mesh"]); nt.links.new(rr.outputs["Attribute"], m2p.inputs["Radius"])
+    flip = _math(nt, "MULTIPLY", (-700, -150), b=math.pi); nt.links.new(gi.outputs["Upright"], flip.inputs[0])
+    spin = _math(nt, "RADIANS", (-700, -300)); nt.links.new(gi.outputs["Spin"], spin.inputs[0])
+    rot = _node(nt, "ShaderNodeCombineXYZ", (-450, -200)); nt.links.new(flip.outputs[0], rot.inputs[0]); nt.links.new(spin.outputs[0], rot.inputs[2])
+    tr = _node(nt, "ShaderNodeCombineXYZ", (-450, -400)); nt.links.new(gi.outputs["Lift"], tr.inputs[2])
+    sc3 = _node(nt, "ShaderNodeCombineXYZ", (-450, -550))
+    for k in range(3):
+        nt.links.new(gi.outputs["Scale"], sc3.inputs[k])
+    tg = _node(nt, "GeometryNodeTransform", (-150, 200))   # Euler XYZ: Upright about X first, then Spin about Z
+    nt.links.new(m2p.outputs["Points"], tg.inputs["Geometry"]); nt.links.new(rot.outputs[0], tg.inputs["Rotation"])
+    nt.links.new(tr.outputs[0], tg.inputs["Translation"]); nt.links.new(sc3.outputs[0], tg.inputs["Scale"])
+    setm = _node(nt, "GeometryNodeSetMaterial", (300, 200)); setm.inputs["Material"].default_value = _nebula_material()
+    nt.links.new(tg.outputs["Geometry"], setm.inputs["Geometry"]); nt.links.new(setm.outputs["Geometry"], go.inputs["Geometry"])
+    ob = _object("G10_Pantheon", ng)
+    ob["captures"] = [{"name": "Pantheon", "spz": "pantheon.spz", "count": int(pr["spz_count"]), "median": list(pr["spz_median"]), "degree": int(pr["spz_degree"]), "decoder": pr["spz_decoder"]}]
+    _show_in_viewport(ob, (0.0, 0.0, 0.0), 4.0)
     return ob
 
 
@@ -855,7 +900,7 @@ def build_g9():
 
 VERTEX_COLOUR = ("G2", "G8")   # Blender's shot draws these by their "Color" attribute, not their material
 
-BUILDERS = {"G1": build_g1, "G2": build_g2, "G3": build_g3, "G4": build_g4, "G5": build_g5, "G6": build_g6,
+BUILDERS = {"G10": build_g10, "G1": build_g1, "G2": build_g2, "G3": build_g3, "G4": build_g4, "G5": build_g5, "G6": build_g6,
             "G7": build_g7, "G8": build_g8, "G9": build_g9}
 
 
@@ -903,5 +948,5 @@ def build(scene_id):
         del sc[k]
     if scene_id.startswith("L:"):
         return build_library(scene_id)
-    ensure_stage(ground=scene_id not in ("G3", "G5", "G6", "G7", "G8", "G9"))   # these bring their own ground, or none   # G3 has its terrain, G5 its captures' ground, G6 a floor
+    ensure_stage(ground=scene_id not in ("G3", "G5", "G6", "G7", "G8", "G9", "G10"))   # these bring their own ground, or none   # G3 has its terrain, G5 its captures' ground, G6 a floor
     return BUILDERS[scene_id]()

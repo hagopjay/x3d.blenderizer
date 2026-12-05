@@ -29,6 +29,9 @@ export function normalise(xml) {
     out = out.replace(/\s*<ROUTE\b[^>]*\/>/g, (r) => { const f = (r.match(/fromNode="([^"]+)"/) || [])[1], t = (r.match(/toNode="([^"]+)"/) || [])[1]; if (defs.has(f) || defs.has(t)) { bump(notes.stripped, 'ROUTE (physics)'); return ''; } return r; });
   }
   out = out.replace(/<!-- link: enabled="false"[^>]*-->\s*/g, '');
+  // X3D 4.1 GaussianSplats: x3d.nVidia refuses it too. Taken out here (its Transforms stay) and written back by
+  // tools/usd_stage.py as UsdVolParticleField3DGaussianSplat, the splat schema OpenUSD 26.08 ships, in a layer of its own.
+  out = out.replace(/\s*<GaussianSplats\b[^>]*\/>/g, (g) => { bump(notes.stripped, 'GaussianSplats'); (notes.splats ||= []).push({ def: (g.match(/DEF="([^"]+)"/) || [])[1], url: (g.match(/url='"([^"']+)"'/) || g.match(/url="([^"]+)"/) || [])[1] }); return ''; });
   for (const tag of ['Viewpoint', 'NavigationInfo', 'Background']) out = out.replace(new RegExp(`\\s*<${tag}\\b[^>]*?/>`, 'g'), () => { bump(notes.stripped, tag); return ''; });
   out = out.replace(/<IndexedFaceSet\b([^>]*?)(\/>|>([\s\S]*?)<\/IndexedFaceSet>)/g, (m, attrs, end, body) => {
     const use = attrs.match(/\bUSE="([^"]*)"/);

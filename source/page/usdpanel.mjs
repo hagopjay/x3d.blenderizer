@@ -36,6 +36,7 @@ function conceptMap(full, st, usd) {
     { x: 'PROTO / ExternProto', xn: count(doc, ['ProtoDeclare', 'ExternProtoDeclare']), u: 'class prims + inherits', un: rep.proto_classes || 0, how: 'a PROTO is a new node type with an interface; a USD class is a prim others inherit opinions from' },
     { x: 'Viewpoint', xn: count(doc, ['Viewpoint', 'OrthoViewpoint']), u: 'Camera', un: ty('Camera'), how: (n.stripped && n.stripped.Viewpoint) ? 'removed by the hub before translating: x3d.nVidia refuses viewing nodes' : 'UsdGeomCamera' },
     { x: 'RigidBodyPhysics', xn: count(full, ['RigidBody']), u: 'UsdPhysics', un: sc('PhysicsRigidBodyAPI') + (st.physics ? st.physics.check.bodies.filter((b) => b.fixed && b.colliders).length : 0), how: 'x3d.nVidia refuses it; the hub writes it as its own layer (RigidBodyAPI, MassAPI, CollisionAPI, a physics Material)', kind: st.physics ? 'hub' : '' },
+    { x: 'GaussianSplats (X3D 4.1 draft)', xn: count(full, ['GaussianSplats']), u: 'ParticleField3DGaussianSplat', un: ty('ParticleField3DGaussianSplat'), how: 'field for field: positions, orientations (x y z w), linear scales, opacities 0..1, SH coefficients and degree. x3d.nVidia refuses it; the hub writes a binary layer from the SPZ', kind: st.splats ? 'hub' : '' },
     { x: 'HAnimHumanoid', xn: count(doc, ['HAnimHumanoid']), u: 'UsdSkel', un: ty('SkelRoot'), how: 'joints, skin weights and poses map; HAnim\'s named joint set has no USD counterpart' },
     { x: 'ParticleSystem', xn: count(doc, ['ParticleSystem']), u: 'Points / PointInstancer', un: ty('Points') + ty('PointInstancer'), how: 'USD stores particles, it does not emit them' },
     { x: 'meta / MetadataSet', xn: count(doc, ['meta', 'MetadataSet', 'MetadataString']), u: 'customLayerData / customData', un: 1, how: 'kept as layer metadata' },
@@ -64,7 +65,7 @@ export function renderUsd(box, st, ctx) {
     body.textContent = ''; body.className = 'usd-' + tab;
     if (tab === 'stage') stage(); else if (tab === 'map') map(); else text();
   };
-  const layerUrl = (l) => (/\.physics\.usda$|\.stage\.usda$/.test(l.name) ? '/api/usdlayer/' + l.name : '/api/usda/' + ctx.sha);
+  const layerUrl = (l) => (/\.physics\.usda$|\.stage\.usda$|\.splats\.usdc$/.test(l.name) ? '/api/usdlayer/' + l.name : '/api/usda/' + ctx.sha);
   function stage() {
     const left = el('div', 'usd-left'), right = el('div', 'usd-insp');
     const ls = el('div', 'layers'); ls.append(el('div', 'cap', `layer stack, strongest first · OpenUSD ${st.usd}`));
@@ -127,7 +128,9 @@ export function renderUsd(box, st, ctx) {
     const pre = el('pre');
     for (const l of st.layers) { const b = el('button', 'tab' + (l.name === cur ? ' on' : ''), l.name.replace(/^([0-9a-f]{8})[0-9a-f]+/, '$1…')); b.onclick = () => { ctx.layer = l.name; draw(); }; pick.append(b); }
     body.append(pick, pre);
-    const l = st.layers.find((q) => q.name === cur), t = await fetch(layerUrl(l)).then((r) => r.text());
+    const l = st.layers.find((q) => q.name === cur);
+    if (/\.usdc$/.test(l.name)) { pre.textContent = `${l.name}: a binary crate layer (${(l.bytes / 1048576).toFixed(1)} MiB), not text. ${l.role}. ${l.primSpecs} prim specs, ${l.propertySpecs} property specs. Its prims are in the stage tab.`; return; }
+    const t = await fetch(layerUrl(l)).then((r) => r.text());
     const lines = t.split('\n'); pre.textContent = lines.slice(0, 400).join('\n') + (lines.length > 400 ? `\n… ${lines.length - 400} more lines` : '');
   }
   draw();

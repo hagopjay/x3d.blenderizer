@@ -226,7 +226,7 @@ async function usdLane() {
   const u = await api({ op: 'usd', x3d: S.doc }); S.usd = u;
   const n = u.notes, changed = [Object.entries(n.stripped).map(([k, v]) => `${k}×${v}`).join(', ') && 'stripped ' + Object.entries(n.stripped).map(([k, v]) => `${k} ×${v}`).join(', '),
     `${n.facesToTriangles} IndexedFaceSet → IndexedTriangleSet (${n.polygonsSplit} polygons split)`, Object.keys(n.droppedChildren).length && 'dropped ' + Object.entries(n.droppedChildren).map(([k, v]) => `${k} ×${v}`).join(', ')].filter(Boolean).join('; ');
-  if (!u.usdOk) { $('usd-meta').textContent = 'refused'; $('usd-sum').textContent = `x3d.nVidia refused: ${u.refused}. Normalised first: ${changed}.`; return; }
+  if (!u.usdOk) { dock(); $('usd-meta').textContent = 'refused'; $('usd-sum').textContent = `x3d.nVidia refused: ${u.refused}. Normalised first: ${changed}.`; return; }
   const t = u.tree, r = u.report, conf = S.conf || (S.conf = await api({ op: 'conformance' }));
   $('usd-meta').textContent = `${(u.bytes / 1024).toFixed(0)} KiB .usda · ${t.prims} prims · upAxis ${t.upAxis} · ${t.metersPerUnit} m/unit`;
   const lost = (r.lost || []).length;
@@ -238,10 +238,13 @@ async function usdLane() {
   try { S.stage = await api({ op: 'usdstage', sha: u.sha, x3d: S.doc }); S.usdUi = S.usdUi || {}; S.usdUi.sha = u.sha; S.usdUi.x3d = S.doc; S.usdUi.usd = u; renderUsd($('usd'), S.stage, S.usdUi); }
   catch (e) { $('usd-body').textContent = 'stage: ' + e.message; }
   if (S.stage && S.stage.physics) $('usd-meta').textContent += ` · +UsdPhysics layer (${S.stage.physics.x3d.bodies.length} bodies)`;
+  if (S.stage && S.stage.splats) $('usd-meta').textContent += ` · +splat layer (${S.stage.splats.rows.reduce((a, r) => a + (r.count || 0), 0).toLocaleString()} splats)`;
+  if (n.splats) $('usd-sum').append(` X3D GaussianSplats (${n.splats.length}) was taken out before translating (x3d.nVidia refuses it) and written back as OpenUSD's own splat schema, ParticleField3DGaussianSplat, in a binary layer.`);
   if (n.physics) $('usd-sum').append(` X3D RigidBodyPhysics (${n.bodies} bodies) was taken out before translating, because x3d.nVidia refuses the whole scene on it, and written back as UsdPhysics in its own layer.`);
   await Referee.usdRoundTrip(false);
   await Referee.usdValidate(false);
   await Referee.physicsBridge(false);
+  await Referee.splatBridge(false);
   await dock();
 }
 async function dock() {
@@ -255,6 +258,21 @@ async function dock() {
     box.append(c);
   }
   S.packages = p.packages;
+  if (S.census && S.census.splats && S.census.splats.some((c) => c.spz === 'pantheon.spz')) {   // G10: one capture, every format on disk
+    const f = await api({ op: 'splatformats' }), card = document.createElement('div'); card.className = 'card phys';
+    const b = document.createElement('b'); b.textContent = 'One capture, every format'; const m = document.createElement('span'); m.className = 'm live'; m.textContent = `the Pantheon, ${f.splats.toLocaleString()} splats`; card.append(b, m);
+    const t = document.createElement('table'); t.className = 'ptab'; const h = t.insertRow(); for (const k of ['format', 'size', 'bytes / splat', 'what it is', 'read here by']) { const th = document.createElement('th'); th.textContent = k; h.append(th); }
+    const ul = S.stage && S.stage.splats && (S.stage.layers || []).find((l) => /\.splats\.usdc$/.test(l.name));
+    if (ul) f.rows.push({ label: 'OpenUSD ParticleField3DGaussianSplat (.usdc)', bytes: ul.bytes, perSplat: +(ul.bytes / f.splats).toFixed(1), what: 'float32 positions, scales, opacities, SH; quatf orientations; written by the hub from the SPZ', readers: 'pxr (OpenUSD 26.08) reads it back exactly: witness 19' });
+    const max = Math.max(...f.rows.map((r) => r.bytes || 0));
+    for (const r of f.rows) {
+      const tr = t.insertRow(); tr.insertCell().textContent = r.label; const sz = tr.insertCell(); sz.textContent = r.bytes ? (r.bytes / 1048576).toFixed(1) + ' MiB' : 'not on disk';
+      if (r.bytes) { const bar = document.createElement('i'); bar.className = 'szbar'; bar.style.width = (60 * r.bytes / max).toFixed(0) + 'px'; sz.append(' ', bar); }
+      tr.insertCell().textContent = r.perSplat ?? '–'; tr.insertCell().textContent = r.what; const rd = tr.insertCell(); rd.textContent = r.readers || 'nothing in this demo'; if (!r.readers) rd.className = 'warn';
+    }
+    const n = document.createElement('small'); n.className = 'mute'; n.textContent = 'Sizes are measured from the files; bytes per splat = size ÷ splat count. The six 500k files were exported from one World Labs Marble world; the inline X3D holds a merged 50k subset, so its per-splat figure is text cost, not the same scene. X3D 4.1 GaussianSplats is a draft node.';
+    card.append(t, n); box.prepend(card);
+  }
   if (S.physStop) S.physStop();
   S.physStop = physicsCard(box, { doc: S.doc, census: S.census, st: S.stage, now: () => { const b = S.census && S.census.behaviour; if (!b || !b.rocks) return null; const v = XITE.scene.getNamedNode('TS_G6').fraction_changed; return typeof v === 'number' ? v : null; } });
 }
@@ -326,18 +344,19 @@ const Referee = (window.Referee = {
   // G5, real captures. x3d.wgpu is the graded engine: it decodes the SPZ itself (Rust), Blender decoded it too (Python,
   // x3dnv.spz); two decoders and two readings of the placement must agree. The other tiles read no SPZ and are labelled.
   async splats(caps, sid) {
-    this.add({ name: '1 · Blender honesty', pass: true, verdict: 'SKIP', detail: "not graded for G5: Blender has no Gaussian-splat renderer; its window and shot show a proxy (100k most opaque splats as points), not what engines draw" });
+    this.add({ name: '1 · Blender honesty', pass: true, verdict: 'SKIP', detail: "not graded for splat captures: Blender has no Gaussian-splat renderer; its window and shot show a proxy (100k most opaque splats as points), not what engines draw" });
     for (const [e, why] of [['fB', 'X_ITE: no SPZ reader for GaussianSplats url (not graded)'], ['fC', 'Babylon: the glTF bridge carries no splats (not graded)'], ['fD', 'three.js: the bridge has no GaussianSplats (not graded)']]) { const f = $(e); if (f && !f.textContent.includes('not graded')) f.textContent += ' · ' + why; }
     if (!WGPU.v || typeof WGPU.v.splat_place !== 'function') return this.add({ name: '15 · Captured splats (x3d.wgpu)', pass: false, verdict: 'FAR', detail: WGPU.v ? 'this x3d-web build has no splat_place' : 'no WebGPU in this browser' });
     const read = () => caps.map((c) => ({ c, p: WGPU.v.splat_place('GS_' + c.name) }));
     const judge = (rows) => {
-      const count = rows.map(({ c, p }) => ({ name: c.name, want: c.count, got: p.length ? p[3] : null })), deg = WGPU.v.splat_info()[1];
+      const count = rows.map(({ c, p }) => ({ name: c.name, dec: c.decoder || 'x3dnv.spz', want: c.count, got: p.length ? p[3] : null })), deg = WGPU.v.splat_info()[1];
       const place = rows.map(({ c, p }) => ({ name: c.name, d: p.length ? Math.hypot(p[0] - c.centre[0], p[1] - c.centre[1], p[2] - c.centre[2]) : Infinity }));
-      return { count, deg, place, countOk: count.every((x) => x.got === x.want) && deg === 3, placeOk: place.every((x) => x.d <= 1e-3) };
+      const wantDeg = Math.max(...caps.map((c) => c.degree ?? 3));   // the degree Blender's decoder read from the file(s)
+      return { count, deg, wantDeg, place, countOk: count.every((x) => x.got === x.want) && deg === wantDeg, placeOk: place.every((x) => x.d <= 1e-3) };
     };
     const lit = () => { WGPU.gradeCam(); WGPU.v.frame(0); return grab($('wgpu')).lit; };
     const j = judge(read()), l = lit();
-    this.add({ name: '15a · Splat count (two decoders)', pass: j.countOk, verdict: j.countOk ? 'AGREE' : 'FAR', detail: j.count.map((x) => `${x.name}: Blender (Python x3dnv.spz) ${x.want.toLocaleString()}, x3d.wgpu (Rust) ${x.got === null ? 'none' : x.got.toLocaleString()}`).join('; ') + `; SH degree ${j.deg} (needs 3)` });
+    this.add({ name: '15a · Splat count (two decoders)', pass: j.countOk, verdict: j.countOk ? 'AGREE' : 'FAR', detail: j.count.map((x) => `${x.name}: Blender (Python ${x.dec}) ${x.want.toLocaleString()}, x3d.wgpu (Rust) ${x.got === null ? 'none' : x.got.toLocaleString()}`).join('; ') + `; SH degree ${j.deg} (Blender's decoder read ${j.wantDeg} from the file)` });
     this.add({ name: '15b · Placement', pass: j.placeOk, verdict: j.placeOk ? 'AGREE' : 'FAR', detail: j.place.map((x) => `${x.name}: |x3d.wgpu world centre − Blender's| ${x.d.toExponential(1)}`).join('; ') + " (centre = per-axis median of all splats through the capture's Transform; tolerance 1e-3)" });
     this.add({ name: '15g · x3d.wgpu draws it (GPU pixels)', pass: l >= 0.15, verdict: l >= 0.15 ? 'AGREE' : 'FAR', detail: `tile E, 256 px: ${(l * 100).toFixed(1)}% of pixels lit (needs ≥ 15%)` });
     // failing controls, each on a corrupted copy of the document, then the real one back
@@ -513,6 +532,19 @@ const Referee = (window.Referee = {
   /** Witness 18: the X3D RigidBodyPhysics, read back from the composed USD stage (pxr): every body on the prim its ROUTE
    *  moves, moving bodies with RigidBodyAPI and the X3D mass, fixed ones as colliders only, gravity, the contact material.
    *  Control 18c: the physics layer written with two stones' masses swapped must be caught. */
+  /** Witness 19: X3D GaussianSplats -> UsdVolParticleField3DGaussianSplat (OpenUSD 26.08), read back from a fresh open of
+   *  the composed stage against the SPZ: count, SH degree, 2,000 sampled splats' position, opacity, scale, orientation.
+   *  Control 19c: the splat layer written with every splat moved 0.5 along x must be caught. */
+  async splatBridge(control) {
+    if (!S.stage || !S.stage.splats) return;
+    const st = control ? await api({ op: 'usdstage', sha: S.usd.sha, x3d: S.doc, corrupt: true }) : S.stage, c = st.splats;
+    const layer = (st.layers || []).find((l) => /\.splats\.usdc$/.test(l.name));
+    const detail = c.rows.map((r) => r.error || `${r.def}: ${r.readCount?.toLocaleString()} of ${r.count?.toLocaleString()} splats on ${r.prim}, SH degree ${r.readDegree}/${r.degree}; 2,000 sampled: worst position ${r.posErr.toExponential(1)}, opacity ${r.opacityErr.toExponential(1)}, scale ${(r.scaleRelErr * 100).toExponential(1)}%, orientation ${r.quatErr.toExponential(1)}`).join('; ')
+      + `; ${c.schema} in ${layer ? (layer.bytes / 1048576).toFixed(1) + ' MiB of .usdc' : 'its own layer'}` + (st.validation ? `; OpenUSD validators: ${st.validation.errors.length} errors of ${st.validation.validators}` : '');
+    if (control) return this.add({ control: true, name: '19c · every splat moved 0.5 in the USD layer', pass: !c.ok, verdict: c.ok ? 'MISSED' : 'caught', detail: detail + ' (must be caught)' });
+    const ok = c.ok && (!st.validation || st.validation.errors.length === 0);
+    this.add({ name: '19 · Splat bridge (X3D GaussianSplats → USD ParticleField, read back)', pass: ok, verdict: ok ? 'AGREE' : 'FAR', detail });
+  },
   async physicsBridge(control) {
     if (!S.stage || !S.stage.physics) return;
     const st = control ? await api({ op: 'usdstage', sha: S.usd.sha, x3d: S.doc, corrupt: true }) : S.stage, c = st.physics.check, X = st.physics.x3d;
@@ -564,7 +596,7 @@ const Referee = (window.Referee = {
     if (S.census.behaviour && !S.census.behaviour.rocks) await this.behaviour(M2.shiftKeys(S.doc, 'CI_' + S.census.behaviour.object), true);
     let bad = S.doc.replace(/coordIndex="(\d+)/, 'coordIndex="x$1');
     if (bad === S.doc) this.add({ control: true, name: '6c · malformed coordIndex', pass: true, verdict: 'SKIP', detail: 'not applicable: this document has no coordIndex to corrupt (G5 is splats only). Not counted.' });
-    else await this.rust(bad, true); await this.usdRoundTrip(true); await this.usdValidate(true); await this.physicsBridge(true);
+    else await this.rust(bad, true); await this.usdRoundTrip(true); await this.usdValidate(true); await this.physicsBridge(true); await this.splatBridge(true);
     if (S.m4) { await S.m4.control7(); await S.m4.witness8(); }
   },
 });

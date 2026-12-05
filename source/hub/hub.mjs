@@ -12,6 +12,7 @@ import { makeAgent, applyPatch } from './agent.mjs';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve, dirname, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const WORK = resolve(ROOT, '..');
@@ -21,7 +22,8 @@ const sha = (s) => createHash('sha256').update(s).digest('hex');
 const CACHE = join(ROOT, 'cache'); mkdirSync(CACHE, { recursive: true });
 export const DEFAULT_CAM = { target: [0, 0.55, 0], yaw: 0.6, pitch: 0.62, dist: 6.4, fov: 0.7854 };
 // G5's captures are whole small worlds (a garden, a lawn): framed the way the Dec 2 x3d.wgpu orbit framed them
-const SCENE_CAM = { G5: { target: [0, 0.4, 0], yaw: 0.8, pitch: 0.3, dist: 5.6, fov: 0.8 }, G6: { target: [1.2, 0.7, 0], yaw: 0.35, pitch: 0.42, dist: 8.6, fov: 0.7854 },
+const SCENE_CAM = { G10: { target: [0, 0.3, -1.5], yaw: 0, pitch: 0.12, dist: 1.6, fov: 1.2 },   // inside the rotunda, facing the apse
+  G5: { target: [0, 0.4, 0], yaw: 0.8, pitch: 0.3, dist: 5.6, fov: 0.8 }, G6: { target: [1.2, 0.7, 0], yaw: 0.35, pitch: 0.42, dist: 8.6, fov: 0.7854 },
   G7: { target: [0, 0, 0], yaw: 0.5, pitch: 0.8, dist: 7.6, fov: 0.7854 }, G8: { target: [0, 0.35, 0], yaw: 0.6, pitch: 0.62, dist: 9.4, fov: 0.7854 }, G9: { target: [0, 1.4, 0], yaw: 0.7, pitch: 0.48, dist: 21, fov: 0.7854 } };
 // the library: authored X3D scenes (library/index.json, built by tools/library-index.mjs) that Blender imports and re-exports
 const LIBRARY = (() => { try { return JSON.parse(readFileSync(join(ROOT, 'library', 'index.json'), 'utf8')); } catch (e) { return { sets: {}, scenes: [] }; } })();
@@ -41,7 +43,8 @@ const LIBS = {
   'nodes.json': () => readFileSync(join(WORK, 'kits-x3d.loom', 'repo', 'x3d.threejs', 'bridge', 'NODES.json'), 'utf8'),
 };
 const SPZ_DIR = process.env.BLENDERIZER_SPZ || join(WORK, 'spz-check', 'x3d.spz', 'samples');   // Niantic's samples (not committed)
-const SPZ_FILES = { 'hornedlizard.spz': join(SPZ_DIR, 'hornedlizard.spz'), 'racoonfamily.spz': join(SPZ_DIR, 'racoonfamily.spz') };
+const SPZ_FILES = { 'hornedlizard.spz': join(SPZ_DIR, 'hornedlizard.spz'), 'racoonfamily.spz': join(SPZ_DIR, 'racoonfamily.spz'),
+  'pantheon.spz': process.env.BLENDERIZER_PANTHEON || join(homedir(), 'Downloads', 'ancient-roman-pantheon-interior.spz') };   // G10: World Labs Marble export (not committed)
 const libCache = new Map();
 // x3d.wgpu is rebuilt while the hub runs: its files are re-read when their mtime changes; the rest load once
 const LIB_FILES = { 'x3d_web.js': () => join(WGPU_DIR, 'x3d_web.js'), 'x3d_web_bg.wasm': () => join(WGPU_DIR, 'x3d_web_bg.wasm') };
@@ -115,7 +118,7 @@ function baked(sid, name) {
   return { ...JSON.parse(readFileSync(f, 'utf8')), baked: true };
 }
 let simParams = null;  // simulated mode: the preset in effect
-const SCENES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9'];
+const SCENES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10'];
 const X3D_VIEW = join(WORK, 'wgpu-nbody', 'target', 'debug', 'x3d-view');   // x3d.wgpu's own loader (x3d-scene, Rust), built from this checkout
 /** x3d.wgpu's Rust loader on a document: its one-line summary as numbers, plus what it says it skipped. Cached by the document's hash. */
 function rustCensus(x3d) {
@@ -160,12 +163,28 @@ function bridgeManifest() {
   const key = sha(bridgeScene.x3d), dir = join(CACHE, 'usd'), files = [{ role: 'x3d', name: 'scene.x3d', url: '/api/bridge/scene.x3d', sha256: key }];
   const base = bridgeScene.sha && usdaBySha.get(bridgeScene.sha);
   if (base) files.push({ role: 'usd-base', name: bridgeScene.sha + '.usda', url: '/api/usda/' + bridgeScene.sha, note: "x3d.nVidia's translation" });
-  for (const [role, n] of [['usd-physics', key + '.physics.usda'], ['usd-stage', key + '.stage.usda']]) if (existsSync(join(dir, n))) files.push({ role, name: n, url: '/api/usdlayer/' + n });
+  for (const [role, n] of [['usd-physics', key + '.physics.usda'], ['usd-splats', key + '.splats.usdc'], ['usd-stage', key + '.stage.usda']]) if (existsSync(join(dir, n))) files.push({ role, name: n, url: '/api/usdlayer/' + n });
   const stageJson = join(dir, key + '.stage.json'), st = existsSync(stageJson) ? JSON.parse(readFileSync(stageJson, 'utf8')) : null;
   return { ok: true, schema: 'blenderizer.bridge-manifest/1', hub: `http://127.0.0.1:${PORT}`, scene: bridgeScene.scene, mode: state.mode, at: bridgeScene.at, files,
     open: files.find((f) => f.role === 'usd-stage') ? 'usd-stage' : 'usd-base', camera: camFor(bridgeScene.scene),
     physics: st && st.physics ? { bodies: st.physics.x3d.bodies.map((b) => ({ name: b.name, fixed: b.fixed, mass: b.mass, prim: (st.physics.written[b.name] || {}).prim })), gravity: st.physics.x3d.gravity, contact: st.physics.x3d.contact } : null,
     layers: st ? st.layers : null, note: 'Keep the files side by side under these names: the stage layer names its sublayers by relative path.' };
+}
+// ---------- the same capture in every splat format on disk (G10): sizes measured, readers named only where this demo reads it ----------
+const PANTHEON_DIR = process.env.BLENDERIZER_PANTHEON_DIR || join(homedir(), 'Downloads');
+const SPLAT_FORMATS = [
+  ['ancient-roman-pantheon-interior.ply', 'PLY (3DGS reference, float32)', 'the training output layout: position, normal, SH DC, opacity, scale, rotation, 4 bytes each', ''],
+  ['ancient-roman-pantheon-interior-compressed.ply', 'PLY, chunk-compressed', 'PlayCanvas chunk format: per-256 min/max, packed uint positions and rotations', ''],
+  ['ancient-roman-pantheon-interior.splat', '.splat', 'antimatter15 layout: 32 bytes a splat, no view-dependent colour', ''],
+  ['ancient-roman-pantheon-interior.ksplat', '.ksplat', 'GaussianSplats3D (mkkellogg) sectioned format', ''],
+  ['ancient-roman-pantheon-interior.sog', 'SOG', 'PlayCanvas: attributes packed into WebP images', ''],
+  ['ancient-roman-pantheon-interior.spz', 'SPZ (Niantic)', 'quantised and gzipped; what GaussianSplats url points at here', 'x3d.wgpu (Rust decoder) and the Blender link (Python: x3dnv.spz for v2, spzlite for v3, as this file is) both read it; witness 15a compares their counts'],
+];
+function splatFormats() {
+  const n = 500000, rows = SPLAT_FORMATS.map(([f, label, what, readers]) => { const p = join(PANTHEON_DIR, f); const b = existsSync(p) ? statSync(p).size : null; return { file: f, label, what, readers, bytes: b, perSplat: b ? +(b / n).toFixed(1) : null }; });
+  const inline = join(dirname(ROOT), '..', 'loom', 'projects', 'gobbler-worlds-within', 'data', 'worlds', 'pantheon', 'pantheon.x3d');
+  if (existsSync(inline)) { const b = statSync(inline).size; rows.push({ file: 'pantheon.x3d (gobbler-worlds-within)', label: 'X3D 4.1 GaussianSplats, inline', what: '50,058 splats merged from the 500k, as MFFloat text fields (degree-0 colour only)', readers: 'X_ITE draws it natively; the x3d.webgpu port matched X_ITE at 50 dB PSNR (2026-11-07 receipt)', bytes: b, perSplat: +(b / 50058).toFixed(1), splats: 50058 }); }
+  return { ok: true, splats: n, rows };
 }
 async function usdOp(req) {
   if (req.op === 'usd') {
@@ -180,7 +199,8 @@ async function usdOp(req) {
     const ok0 = sha(req.x3d), dir = join(CACHE, 'usd'), orig = join(dir, ok0 + '.orig.x3d'); if (!existsSync(orig)) writeFileSync(orig, req.x3d);
     const f = join(dir, ok0 + (req.corrupt ? '.corrupt' : '') + '.stage.json');
     if (existsSync(f)) return { ...JSON.parse(readFileSync(f, 'utf8')), key: ok0, cache: 'hit' };
-    const args = [join(ROOT, 'tools', 'usd_stage.py'), base, orig, dir, ok0, ...(req.corrupt ? ['--corrupt'] : [])];
+    const spz = Object.entries(SPZ_FILES).filter(([, f]) => existsSync(f)).flatMap(([n, f]) => ['--spz', `${n}=${f}`]);   // allow-listed captures only
+    const args = [join(ROOT, 'tools', 'usd_stage.py'), base, orig, dir, ok0, ...spz, ...(req.corrupt ? ['--corrupt'] : [])];
     return new Promise((ok) => execFile(USDCFG.python, args, { env: { ...process.env, PYTHONPATH: USDCFG.pxr }, timeout: 120000, maxBuffer: 64e6 }, (err, out, errout) => {
       const line = String(out).trim().split('\n').pop();
       try { const r = { ok: true, ...JSON.parse(line), corrupt: !!req.corrupt }; writeFileSync(f, JSON.stringify(r)); ok({ ...r, key: ok0, cache: 'miss' }); }
@@ -246,6 +266,7 @@ async function op0(req) {
   req.drop = Number.isInteger(req.drop) && req.drop >= 0 && req.drop <= 10 ? req.drop : 0;   // only the failing control uses it: a small count
   if (req.override != null && (typeof req.override !== 'object' || Array.isArray(req.override))) throw new Error('override must be an object');
   const sh = typeof req.scale_heights === 'number' && req.scale_heights > 0.5 && req.scale_heights < 2 ? req.scale_heights : null;
+  if (req.op === 'splatformats') return splatFormats();
   if (['usd', 'usdstage', 'roundtrip', 'conformance', 'packages', 'usdvalidate'].includes(req.op)) return usdOp(req);
   if (/^agent-|^tripwire$|^x3dom-census$|^tour-|^replay-/.test(req.op)) return agentOp(req);
   if (req.op === 'rust') { if (typeof req.x3d !== 'string' || req.x3d.length > 64e6) throw new Error('x3d text required'); return rustCensus(req.x3d); }
@@ -336,7 +357,7 @@ async function bake() {
 }
 
 // ---------- the live agent (SPEC §9): snapshot -> ask -> validate -> apply; the page re-grades and reports back ----------
-const TITLES = { G1: 'phyllotaxis bloom', G2: 'spiral ribbon', G3: 'terrain + slope scatter', G4: 'drape (simulation zone)', G5: 'captured splats (Niantic SPZ samples)', G6: 'rockfall (Bullet rigid bodies)' };
+const TITLES = { G1: 'phyllotaxis bloom', G2: 'spiral ribbon', G3: 'terrain + slope scatter', G4: 'drape (simulation zone)', G5: 'captured splats (Niantic SPZ samples)', G10: 'Pantheon interior (World Labs Marble splats)', G6: 'rockfall (Bullet rigid bodies)' };
 let lastVerdicts = [];
 let agentPatch = null;   // { scene, ops }: the agent's x3d_patch, applied to every export of that scene until it is rebuilt
 async function applyChanges(changes, patch = []) {
@@ -425,7 +446,7 @@ function serve() {
       if (p === '/api/status') return send(200, { ...status(), cam: camFor(state.scene) });
       if (p === '/api/bridge/manifest') return send(200, bridgeManifest());
       if (p === '/api/bridge/scene.x3d') { if (!bridgeScene) return send(404, 'no scene yet', 'text/plain'); r.writeHead(200, { 'content-type': 'model/x3d+xml; charset=utf-8' }); return r.end(bridgeScene.x3d); }
-      if (p.startsWith('/api/usdlayer/')) { const n = p.slice(14); if (!/^[0-9a-f]{64}(\.corrupt)?\.(stage|physics)\.usda$/.test(n) || !existsSync(join(CACHE, 'usd', n))) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return r.end(readFileSync(join(CACHE, 'usd', n))); }
+      if (p.startsWith('/api/usdlayer/')) { const n = p.slice(14); if (!/^[0-9a-f]{64}(\.corrupt)?\.(stage\.usda|physics\.usda|splats\.usdc)$/.test(n) || !existsSync(join(CACHE, 'usd', n))) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': n.endsWith('.usdc') ? 'application/octet-stream' : 'text/plain; charset=utf-8' }); return r.end(readFileSync(join(CACHE, 'usd', n))); }
       if (p.startsWith('/api/usda/')) { const f = usdaBySha.get(p.slice(10)); if (!f) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'inline; filename="scene.usda"' }); return r.end(readFileSync(f)); }
       if (p === '/api/cmd' && q.method === 'POST') {
         let body = ''; for await (const c of q) body += c;

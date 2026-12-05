@@ -347,3 +347,24 @@ Not done: baked presets for G7–G9, so in simulated mode (Blender down) they ca
   (G6 came out with 4 ParticleSystems). `scenes.build()` now clears them, so sweeps before this fix overcount ROUTEs.
 - **Bridges** (`bridges/`, prototypes, not run): Unreal (editor Python, a Remote Control pusher, and a C++ editor plugin)
   and X3D-Edit (Kotlin on X3DJSAIL). Both read `GET /api/bridge/manifest`.
+
+## G10 Pantheon, the splat bridge into USD, and a clean library sweep (2026-12-05, evening)
+
+- **G10, the Pantheon interior**: World Labs Marble's 500,000-splat SPZ export, not committed. The hub reads it from
+  `~/Downloads/ancient-roman-pantheon-interior.spz` or `BLENDERIZER_PANTHEON`. It is SPZ version 3, which x3dnv.spz
+  (v2 only) refuses, so the link adds `spzlite.py`, a v2/v3 reader that decodes v3's smallest-three rotations as
+  x3d.wgpu's spz.rs does. SH degree is 0, and witness 15a now checks the degree Blender's decoder read from the file
+  instead of assuming 3. G10 passes 15a, 15b and 15g, and its three controls are caught.
+- **Witness 19, X3D GaussianSplats → OpenUSD.** OpenUSD 26.08 (bundled with Blender 5.3) ships
+  `UsdVolParticleField3DGaussianSplat`. The hub strips GaussianSplats before x3d.nVidia, which refuses it, and writes
+  the splats from the SPZ into a binary `.splats.usdc` layer. A fresh open of the composed stage reads them back.
+  Pantheon: 500,000/500,000, positions exact, orientations to 3e-8, 0 validator errors, 25.5 MiB. The G5 lizard,
+  786k splats at SH degree 3, takes 175 MB as float32. Control 19c moves every splat 0.5 and is caught.
+- **Tile H** compares the Pantheon across every format on disk, by measured size: PLY 68 B/splat, .ksplat 44,
+  .splat 32, SPZ 16.4, chunked PLY 16.3, SOG 11.9, the USD layer 53.4, inline X3D text 130.7.
+- **Library sweep, after the leak fix:** witness 1 66/71, control 1c 67/72 (it was 60/79 with the leak), witness 6
+  71/71. 12 Large scenes errored: 6 Blender timeouts on heavy imports, then 6 "image could not be decoded" while
+  Blender was still busy with them. That makes 12 failures but one cause; the Large set needs a longer build timeout
+  or a pause after a timeout. ROUTEs still grow in 7 scenes (6,533 authored → 7,188 after the round trip). That is
+  the exporter, not the leak. Not investigated.
+

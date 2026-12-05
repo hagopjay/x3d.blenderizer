@@ -39,3 +39,7 @@ Engines graded in the recording: X_ITE, the x3d.threejs bridge, Babylon (through
 
 - Whether witness 1 re-grades the same on every GPU and browser. The recording was checked in a Chromium-based browser on Apple silicon.
 - Integrity (SRI) hashes on the CDN script tag. X_ITE 16.9.0 loads from jsDelivr without one.
+
+## Licence
+
+MIT (see `LICENSE`), covering everything in this repository. X_ITE is not included: the page loads it from jsDelivr under its own licence.

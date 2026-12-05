@@ -1,0 +1,2413 @@
+{
+ "built": "2026-12-05T19:06:45.019Z",
+ "sets": {
+  "suite": "Suite · Polys bridge cases",
+  "large": "Large · Polys Director scenes"
+ },
+ "scenes": [
+  {
+   "id": "L:suite/axes-tumble",
+   "set": "suite",
+   "name": "axes-tumble",
+   "title": "axes-tumble",
+   "description": "a loop turns about changing axes, never the same way back",
+   "bytes": 1035,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/big-extent",
+   "set": "suite",
+   "name": "big-extent",
+   "title": "big-extent",
+   "description": "a 30-unit flight seen from far away: errors are judged against the motion extent",
+   "bytes": 1010,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 45,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/blink-click",
+   "set": "suite",
+   "name": "blink-click",
+   "title": "blink-click",
+   "description": "a click hides the sphere for the middle of a 2 s clock, once (X3D 4.0 visible)",
+   "bytes": 1276,
+   "routes": 3,
+   "defs": 5,
+   "types": 14,
+   "census": {
+    "Shape": 2,
+    "Transform": 2,
+    "TimeSensor": 1,
+    "TouchSensor": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/click-child-moves-parent",
+   "set": "suite",
+   "name": "click-child-moves-parent",
+   "title": "click-child-moves-parent",
+   "description": "the TouchSensor is on a child; the click moves the whole parent",
+   "bytes": 1267,
+   "routes": 3,
+   "defs": 4,
+   "types": 13,
+   "census": {
+    "Shape": 2,
+    "Transform": 2,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/click-hop-sphere",
+   "set": "suite",
+   "name": "click-hop-sphere",
+   "title": "click-hop-sphere",
+   "description": "a click makes the sphere hop right in three uneven bounds, once",
+   "bytes": 1147,
+   "routes": 3,
+   "defs": 4,
+   "types": 13,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/click-loop-spin",
+   "set": "suite",
+   "name": "click-loop-spin",
+   "title": "click-loop-spin",
+   "description": "a click starts an endless spin about Z, fast then slow",
+   "bytes": 1139,
+   "routes": 3,
+   "defs": 4,
+   "types": 13,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/click-once-asym",
+   "set": "suite",
+   "name": "click-once-asym",
+   "title": "click-once-asym",
+   "description": "a click slides the box right on uneven keys, once",
+   "bytes": 1100,
+   "routes": 3,
+   "defs": 4,
+   "types": 13,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/click-spin-and-rise",
+   "set": "suite",
+   "name": "click-spin-and-rise",
+   "title": "click-spin-and-rise",
+   "description": "one clicked clock drives both the rotation and the translation of one Transform",
+   "bytes": 1387,
+   "routes": 5,
+   "defs": 5,
+   "types": 14,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "PositionInterpolator": 1,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/click-starts-loop-scale",
+   "set": "suite",
+   "name": "click-starts-loop-scale",
+   "title": "click-starts-loop-scale",
+   "description": "a click starts an endless breathing scale loop",
+   "bytes": 1115,
+   "routes": 3,
+   "defs": 4,
+   "types": 13,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/colour-wrap",
+   "set": "suite",
+   "name": "colour-wrap",
+   "title": "colour-wrap",
+   "description": "a loop takes the diffuse colour from red to violet across hue 0 (the shorter HSV arc), then to yellow",
+   "bytes": 1057,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/diffuse-cycle-click",
+   "set": "suite",
+   "name": "diffuse-cycle-click",
+   "title": "diffuse-cycle-click",
+   "description": "a click walks the colour through four stops, once",
+   "bytes": 1108,
+   "routes": 3,
+   "defs": 4,
+   "types": 13,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/emissive-pulse-loop",
+   "set": "suite",
+   "name": "emissive-pulse-loop",
+   "title": "emissive-pulse-loop",
+   "description": "a looping emissive pulse, warm and quick to rise",
+   "bytes": 992,
+   "routes": 2,
+   "defs": 3,
+   "types": 11,
+   "census": {
+    "Shape": 1,
+    "TimeSensor": 1,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/fade-and-tint",
+   "set": "suite",
+   "name": "fade-and-tint",
+   "title": "fade-and-tint",
+   "description": "one loop tints a material and fades it out on different keys: one glTF baseColorFactor channel",
+   "bytes": 1261,
+   "routes": 4,
+   "defs": 4,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "TimeSensor": 1,
+    "ScalarInterpolator": 1,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/glow-click",
+   "set": "suite",
+   "name": "glow-click",
+   "title": "glow-click",
+   "description": "a click makes the box glow green, then fade, once",
+   "bytes": 1110,
+   "routes": 3,
+   "defs": 5,
+   "types": 13,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/grey-steps",
+   "set": "suite",
+   "name": "grey-steps",
+   "title": "grey-steps",
+   "description": "six grey levels on uneven keys: no hue, so HSV and RGB must agree exactly",
+   "bytes": 1026,
+   "routes": 2,
+   "defs": 3,
+   "types": 11,
+   "census": {
+    "Shape": 1,
+    "TimeSensor": 1,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/grow-saw",
+   "set": "suite",
+   "name": "grow-saw",
+   "title": "grow-saw",
+   "description": "a sawtooth scale loop: grows for most of the cycle, snaps back",
+   "bytes": 997,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/hue-wrap-blue-red",
+   "set": "suite",
+   "name": "hue-wrap-blue-red",
+   "title": "hue-wrap-blue-red",
+   "description": "blue to red the short way round the hue circle (through magenta, not green)",
+   "bytes": 997,
+   "routes": 2,
+   "defs": 3,
+   "types": 11,
+   "census": {
+    "Shape": 1,
+    "TimeSensor": 1,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/keys-inside",
+   "set": "suite",
+   "name": "keys-inside",
+   "title": "keys-inside",
+   "description": "keys start at 0.2 and end at 0.7 of the cycle: the value holds before and after",
+   "bytes": 1114,
+   "routes": 3,
+   "defs": 4,
+   "types": 13,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/long-cycle-slow",
+   "set": "suite",
+   "name": "long-cycle-slow",
+   "title": "long-cycle-slow",
+   "description": "an 8 s loop: a slow climb and a quick drop",
+   "bytes": 1001,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/loop-figure-eight",
+   "set": "suite",
+   "name": "loop-figure-eight",
+   "title": "loop-figure-eight",
+   "description": "a loop traces a lopsided figure eight in nine keys",
+   "bytes": 1068,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/loop-orbit-square",
+   "set": "suite",
+   "name": "loop-orbit-square",
+   "title": "loop-orbit-square",
+   "description": "a loop carries the box round a square, lingering on the first side",
+   "bytes": 1020,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/many-keys-ease",
+   "set": "suite",
+   "name": "many-keys-ease",
+   "title": "many-keys-ease",
+   "description": "an eased slide written as twelve keys (ease-in-out sampled)",
+   "bytes": 1123,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/nested-3-deep",
+   "set": "suite",
+   "name": "nested-3-deep",
+   "title": "nested-3-deep",
+   "description": "the animated Transform sits three levels deep under turned, scaled, moved parents",
+   "bytes": 1167,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 4,
+    "TimeSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/nested-target",
+   "set": "suite",
+   "name": "nested-target",
+   "title": "nested-target",
+   "description": "the animated node sits inside a turned and scaled parent; a loop moves it along a ramp",
+   "bytes": 1112,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 2,
+    "TimeSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/one-clock-two-targets",
+   "set": "suite",
+   "name": "one-clock-two-targets",
+   "title": "one-clock-two-targets",
+   "description": "one clock drives a position on one node and an orientation on another",
+   "bytes": 1402,
+   "routes": 4,
+   "defs": 5,
+   "types": 13,
+   "census": {
+    "Shape": 2,
+    "Transform": 2,
+    "TimeSensor": 1,
+    "PositionInterpolator": 1,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/parent-and-child",
+   "set": "suite",
+   "name": "parent-and-child",
+   "title": "parent-and-child",
+   "description": "a parent spins on one clock while its child slides on another",
+   "bytes": 1462,
+   "routes": 4,
+   "defs": 6,
+   "types": 14,
+   "census": {
+    "Shape": 2,
+    "Transform": 2,
+    "TimeSensor": 2,
+    "PositionInterpolator": 1,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/physical-basecolor-click",
+   "set": "suite",
+   "name": "physical-basecolor-click",
+   "title": "physical-basecolor-click",
+   "description": "a click recolours a PhysicalMaterial from steel blue to copper, once",
+   "bytes": 1173,
+   "routes": 3,
+   "defs": 4,
+   "types": 13,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/physical-fade",
+   "set": "suite",
+   "name": "physical-fade",
+   "title": "physical-fade",
+   "description": "a loop fades a PhysicalMaterial (baseColor + transparency) and recolours it",
+   "bytes": 1249,
+   "routes": 4,
+   "defs": 4,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "TimeSensor": 1,
+    "ScalarInterpolator": 1,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/probe-multi-turn",
+   "set": "suite",
+   "name": "probe-multi-turn",
+   "title": "probe-multi-turn",
+   "description": "keys more than half a turn apart: X3D and glTF both take the short way, which is backwards",
+   "bytes": 1040,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/probe-rot-180",
+   "set": "suite",
+   "name": "probe-rot-180",
+   "title": "probe-rot-180",
+   "description": "a half turn exactly: two keys pi apart, so the direction of the turn is a coin toss",
+   "bytes": 1020,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/probe-scale-zero",
+   "set": "suite",
+   "name": "probe-scale-zero",
+   "title": "probe-scale-zero",
+   "description": "the scale reaches zero mid-cycle: the box vanishes without being hidden",
+   "bytes": 995,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/probe-step-keys",
+   "set": "suite",
+   "name": "probe-step-keys",
+   "title": "probe-step-keys",
+   "description": "a repeated key (0.5, 0.5) makes a jump: a teleport mid-cycle",
+   "bytes": 998,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/probe-switch-none",
+   "set": "suite",
+   "name": "probe-switch-none",
+   "title": "probe-switch-none",
+   "description": "a Switch stepped to -1: every child hidden for part of the cycle",
+   "bytes": 1094,
+   "routes": 2,
+   "defs": 3,
+   "types": 13,
+   "census": {
+    "Shape": 2,
+    "TimeSensor": 1,
+    "Switch": 1,
+    "IntegerSequencer": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/probe-unlit-fade",
+   "set": "suite",
+   "name": "probe-unlit-fade",
+   "title": "probe-unlit-fade",
+   "description": "an UnlitMaterial fading out: transparency on the unlit path",
+   "bytes": 963,
+   "routes": 2,
+   "defs": 3,
+   "types": 11,
+   "census": {
+    "Shape": 1,
+    "TimeSensor": 1,
+    "ScalarInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/rot-axis-change-click",
+   "set": "suite",
+   "name": "rot-axis-change-click",
+   "title": "rot-axis-change-click",
+   "description": "a click flips the box over X, then twists it about Z, once",
+   "bytes": 1104,
+   "routes": 3,
+   "defs": 4,
+   "types": 13,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/rot-axis-diagonal",
+   "set": "suite",
+   "name": "rot-axis-diagonal",
+   "title": "rot-axis-diagonal",
+   "description": "a loop turns a long box about the diagonal axis 1 1 0",
+   "bytes": 1006,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/rot-wobble",
+   "set": "suite",
+   "name": "rot-wobble",
+   "title": "rot-wobble",
+   "description": "a small wobble: rotations of a few degrees, where the 2-degree limit is tight",
+   "bytes": 1034,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/scale-pulse-loop",
+   "set": "suite",
+   "name": "scale-pulse-loop",
+   "title": "scale-pulse-loop",
+   "description": "a heartbeat: two quick swells and a long rest",
+   "bytes": 1032,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/scale-squash-click",
+   "set": "suite",
+   "name": "scale-squash-click",
+   "title": "scale-squash-click",
+   "description": "a click squashes the box flat and wide, then springs it tall",
+   "bytes": 1095,
+   "routes": 3,
+   "defs": 4,
+   "types": 13,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/shared-material-three",
+   "set": "suite",
+   "name": "shared-material-three",
+   "title": "shared-material-three",
+   "description": "three Shapes USE one Material; one loop recolours all three",
+   "bytes": 1299,
+   "routes": 2,
+   "defs": 3,
+   "types": 14,
+   "census": {
+    "Shape": 3,
+    "Transform": 3,
+    "TimeSensor": 1,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/shared-material",
+   "set": "suite",
+   "name": "shared-material",
+   "title": "shared-material",
+   "description": "two Shapes USE one Material; one clock recolours both",
+   "bytes": 1167,
+   "routes": 2,
+   "defs": 3,
+   "types": 13,
+   "census": {
+    "Shape": 2,
+    "Transform": 2,
+    "TimeSensor": 1,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/short-cycle-fast",
+   "set": "suite",
+   "name": "short-cycle-fast",
+   "title": "short-cycle-fast",
+   "description": "a 0.4 s loop: a fast shuttle, the referee samples few frames per cycle",
+   "bytes": 1012,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "PositionInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/spin-y-loop",
+   "set": "suite",
+   "name": "spin-y-loop",
+   "title": "spin-y-loop",
+   "description": "a loop turns the cone about Y in four uneven quarter-ish steps",
+   "bytes": 1053,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/switch-cycle",
+   "set": "suite",
+   "name": "switch-cycle",
+   "title": "switch-cycle",
+   "description": "a loop steps a Switch through its three children on uneven keys",
+   "bytes": 1202,
+   "routes": 2,
+   "defs": 3,
+   "types": 14,
+   "census": {
+    "Shape": 3,
+    "TimeSensor": 1,
+    "Switch": 1,
+    "IntegerSequencer": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/switch-four-loop",
+   "set": "suite",
+   "name": "switch-four-loop",
+   "title": "switch-four-loop",
+   "description": "a loop steps a Switch through four children on uneven keys",
+   "bytes": 1324,
+   "routes": 2,
+   "defs": 3,
+   "types": 15,
+   "census": {
+    "Shape": 4,
+    "TimeSensor": 1,
+    "Switch": 1,
+    "IntegerSequencer": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/switch-two-click",
+   "set": "suite",
+   "name": "switch-two-click",
+   "title": "switch-two-click",
+   "description": "a click swaps a Switch from a box to a sphere and back, once",
+   "bytes": 1338,
+   "routes": 3,
+   "defs": 5,
+   "types": 15,
+   "census": {
+    "Shape": 3,
+    "Transform": 1,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "Switch": 1,
+    "IntegerSequencer": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/three-buttons",
+   "set": "suite",
+   "name": "three-buttons",
+   "title": "three-buttons",
+   "description": "three boxes, three clicks, three clocks, three different motions",
+   "bytes": 2158,
+   "routes": 9,
+   "defs": 12,
+   "types": 14,
+   "census": {
+    "Shape": 3,
+    "Transform": 3,
+    "TimeSensor": 3,
+    "TouchSensor": 3,
+    "PositionInterpolator": 2,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/three-targets-one-clock",
+   "set": "suite",
+   "name": "three-targets-one-clock",
+   "title": "three-targets-one-clock",
+   "description": "one clock moves one box, turns another, scales a third",
+   "bytes": 1751,
+   "routes": 6,
+   "defs": 7,
+   "types": 13,
+   "census": {
+    "Shape": 3,
+    "Transform": 3,
+    "TimeSensor": 1,
+    "PositionInterpolator": 2,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/transparency-only",
+   "set": "suite",
+   "name": "transparency-only",
+   "title": "transparency-only",
+   "description": "a loop fades a Material in and out; the colour never changes",
+   "bytes": 969,
+   "routes": 2,
+   "defs": 3,
+   "types": 11,
+   "census": {
+    "Shape": 1,
+    "TimeSensor": 1,
+    "ScalarInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/two-buttons",
+   "set": "suite",
+   "name": "two-buttons",
+   "title": "two-buttons",
+   "description": "two boxes, each starts its own clock on its own target",
+   "bytes": 1614,
+   "routes": 6,
+   "defs": 8,
+   "types": 14,
+   "census": {
+    "Shape": 2,
+    "Transform": 2,
+    "TimeSensor": 2,
+    "TouchSensor": 2,
+    "PositionInterpolator": 1,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/two-loops-two-periods",
+   "set": "suite",
+   "name": "two-loops-two-periods",
+   "title": "two-loops-two-periods",
+   "description": "two independent loops, 2 s and 3.3 s, drift in and out of phase",
+   "bytes": 1490,
+   "routes": 4,
+   "defs": 6,
+   "types": 12,
+   "census": {
+    "Shape": 2,
+    "Transform": 2,
+    "TimeSensor": 2,
+    "PositionInterpolator": 2
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/two-materials-one-clock",
+   "set": "suite",
+   "name": "two-materials-one-clock",
+   "title": "two-materials-one-clock",
+   "description": "one clock: one material changes colour, another glows",
+   "bytes": 1458,
+   "routes": 4,
+   "defs": 5,
+   "types": 12,
+   "census": {
+    "Shape": 2,
+    "Transform": 2,
+    "TimeSensor": 1,
+    "ColorInterpolator": 2
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/unlit-tint",
+   "set": "suite",
+   "name": "unlit-tint",
+   "title": "unlit-tint",
+   "description": "a loop tints an UnlitMaterial (its emissiveColor is the glTF base colour)",
+   "bytes": 985,
+   "routes": 2,
+   "defs": 3,
+   "types": 11,
+   "census": {
+    "Shape": 1,
+    "TimeSensor": 1,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/unlit-two-stops",
+   "set": "suite",
+   "name": "unlit-two-stops",
+   "title": "unlit-two-stops",
+   "description": "an UnlitMaterial pulses between two colours on uneven keys",
+   "bytes": 997,
+   "routes": 2,
+   "defs": 3,
+   "types": 11,
+   "census": {
+    "Shape": 1,
+    "TimeSensor": 1,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:suite/visible-blink-loop",
+   "set": "suite",
+   "name": "visible-blink-loop",
+   "title": "visible-blink-loop",
+   "description": "a loop blinks a Transform out twice per cycle (X3D 4.0 visible)",
+   "bytes": 1021,
+   "routes": 2,
+   "defs": 3,
+   "types": 12,
+   "census": {
+    "Shape": 1,
+    "Transform": 1,
+    "TimeSensor": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 10,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:large/chaos-fan",
+   "set": "large",
+   "name": "chaos-fan",
+   "title": "chaos-fan",
+   "description": "forty-eight double pendulums two ten-thousandths of a radian apart fan out into chaos, then time runs backwards and they become one",
+   "bytes": 1405369,
+   "routes": 192,
+   "defs": 193,
+   "types": 17,
+   "census": {
+    "Shape": 289,
+    "Transform": 481,
+    "TimeSensor": 1,
+    "OrientationInterpolator": 96
+   },
+   "cam": {
+    "target": [
+     0,
+     -0.4,
+     -0.0047
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 17.005,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/clockwork-city",
+   "set": "large",
+   "name": "clockwork-city",
+   "title": "clockwork-city",
+   "description": "196 towers, pulsing windows, 48 cars on four ring roads, a ferris wheel whose gondolas stay upright, searchlights",
+   "bytes": 99385,
+   "routes": 54,
+   "defs": 82,
+   "types": 17,
+   "census": {
+    "Shape": 554,
+    "Transform": 580,
+    "TimeSensor": 16,
+    "OrientationInterpolator": 21,
+    "ColorInterpolator": 6
+   },
+   "cam": {
+    "target": [
+     0,
+     0.192,
+     -0.1058
+    ],
+    "yaw": 0,
+    "pitch": 0.5,
+    "dist": 30.887,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/comet-garden",
+   "set": "large",
+   "name": "comet-garden",
+   "title": "comet-garden",
+   "description": "nine comets trail 27 000 GPU particles over a 1600-pin instanced sea; click the sun to send a wave",
+   "bytes": 94897,
+   "routes": 23,
+   "defs": 34,
+   "types": 22,
+   "census": {
+    "Shape": 12,
+    "Transform": 11,
+    "TimeSensor": 10,
+    "TouchSensor": 1,
+    "PositionInterpolator": 10,
+    "ColorInterpolator": 1,
+    "ParticleSystem": 9
+   },
+   "cam": {
+    "target": [
+     0,
+     0.0934,
+     -0.0355
+    ],
+    "yaw": 0,
+    "pitch": 0.36,
+    "dist": 13.928,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:large/dna-unzipping",
+   "set": "large",
+   "name": "dna-unzipping",
+   "title": "dna-unzipping",
+   "description": "a double helix of fifty-six base pairs turns while a ring of enzyme unzips it in a travelling wave and free nucleotides swirl past",
+   "bytes": 232282,
+   "routes": 450,
+   "defs": 563,
+   "types": 16,
+   "census": {
+    "Shape": 578,
+    "Transform": 860,
+    "TimeSensor": 113,
+    "PositionInterpolator": 223,
+    "OrientationInterpolator": 2
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 21,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/domino-galaxy",
+   "set": "large",
+   "name": "domino-galaxy",
+   "title": "domino-galaxy",
+   "description": "150 dominoes in a two-armed spiral; one click topples them in sequence from the centre, and they stand up again",
+   "bytes": 113621,
+   "routes": 303,
+   "defs": 304,
+   "types": 17,
+   "census": {
+    "Shape": 302,
+    "Transform": 602,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "PositionInterpolator": 1,
+    "OrientationInterpolator": 150
+   },
+   "cam": {
+    "target": [
+     0,
+     -0.0353,
+     0.0377
+    ],
+    "yaw": 0,
+    "pitch": 0.82,
+    "dist": 21.932,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/dyson-swarm",
+   "set": "large",
+   "name": "dyson-swarm",
+   "title": "dyson-swarm",
+   "description": "3,520 panels on sixteen nested counter-rotating shells round a breathing star, with 140 couriers on their own paths",
+   "bytes": 4892,
+   "routes": 6,
+   "defs": 9,
+   "types": 19,
+   "census": {
+    "Shape": 6,
+    "Transform": 11,
+    "TimeSensor": 3,
+    "PositionInterpolator": 2,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0.109,
+     -0.0376
+    ],
+    "yaw": 0,
+    "pitch": 0.33,
+    "dist": 24.352,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/fourier-scribe",
+   "set": "large",
+   "name": "fourier-scribe",
+   "title": "fourier-scribe",
+   "description": "three chains of twenty-eight nested rotating arms, a Fourier series each, write X, 3 and D with their tips",
+   "bytes": 356612,
+   "routes": 1188,
+   "defs": 1189,
+   "types": 17,
+   "census": {
+    "Shape": 626,
+    "Transform": 1307,
+    "TimeSensor": 1,
+    "PositionInterpolator": 510,
+    "OrientationInterpolator": 84
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 17,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/galton-board",
+   "set": "large",
+   "name": "galton-board",
+   "title": "galton-board",
+   "description": "one hundred and fifty balls fall through thirteen rows of pegs and stack into the binomial bell curve, again and again",
+   "bytes": 203449,
+   "routes": 300,
+   "defs": 301,
+   "types": 17,
+   "census": {
+    "Shape": 380,
+    "Transform": 380,
+    "TimeSensor": 1,
+    "PositionInterpolator": 150
+   },
+   "cam": {
+    "target": [
+     0,
+     1.2,
+     -0.0327
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 22.033,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/gear-cathedral",
+   "set": "large",
+   "name": "gear-cathedral",
+   "title": "gear-cathedral",
+   "description": "a wall of 23 toothed gears turning at 1:1, 1:2 and 1:3 ratios, and ten pistons",
+   "bytes": 105154,
+   "routes": 66,
+   "defs": 69,
+   "types": 15,
+   "census": {
+    "Shape": 501,
+    "Transform": 547,
+    "TimeSensor": 3,
+    "PositionInterpolator": 10,
+    "OrientationInterpolator": 23
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 19,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/grand-orrery",
+   "set": "large",
+   "name": "grand-orrery",
+   "title": "grand-orrery",
+   "description": "eight planets, sixteen moons, ringed giants and three counter-rotating asteroid belts, each on its own clock",
+   "bytes": 49534,
+   "routes": 74,
+   "defs": 110,
+   "types": 17,
+   "census": {
+    "Shape": 172,
+    "Transform": 215,
+    "TimeSensor": 36,
+    "PositionInterpolator": 1,
+    "OrientationInterpolator": 35,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     -0.1334,
+     0.076
+    ],
+    "yaw": 0,
+    "pitch": 0.52,
+    "dist": 34.482,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/hopf-fibration",
+   "set": "large",
+   "name": "hopf-fibration",
+   "title": "hopf-fibration",
+   "description": "ninety linked circles, fibres of the Hopf fibration of the 3-sphere, projected into 3D and turning through themselves",
+   "bytes": 583709,
+   "routes": 540,
+   "defs": 361,
+   "types": 14,
+   "census": {
+    "Shape": 90,
+    "Transform": 90,
+    "TimeSensor": 1,
+    "PositionInterpolator": 180,
+    "OrientationInterpolator": 90
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0.3733,
+    "dist": 12.888,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/hypercube-bloom",
+   "set": "large",
+   "name": "hypercube-bloom",
+   "title": "hypercube-bloom",
+   "description": "a 24-cell around a tesseract, both turning in two planes of four-dimensional space at once and projected into three",
+   "bytes": 616321,
+   "routes": 850,
+   "defs": 597,
+   "types": 18,
+   "census": {
+    "Shape": 868,
+    "Transform": 869,
+    "TimeSensor": 3,
+    "PositionInterpolator": 296,
+    "OrientationInterpolator": 129
+   },
+   "cam": {
+    "target": [
+     0,
+     0.0005,
+     -0.0001
+    ],
+    "yaw": 0,
+    "pitch": 0.2292,
+    "dist": 15.403,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/instanced-galaxy",
+   "set": "large",
+   "name": "instanced-galaxy",
+   "title": "instanced-galaxy",
+   "description": "6000 instanced stars in three shells that rotate at their own rates, with 60 000 particle polar jets",
+   "bytes": 322742,
+   "routes": 6,
+   "defs": 9,
+   "types": 19,
+   "census": {
+    "Shape": 4,
+    "Transform": 3,
+    "TimeSensor": 3,
+    "OrientationInterpolator": 3,
+    "ParticleSystem": 2
+   },
+   "cam": {
+    "target": [
+     0,
+     0.0438,
+     -0.0218
+    ],
+    "yaw": 0,
+    "pitch": 0.46,
+    "dist": 13.416,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:large/kinetic-ocean",
+   "set": "large",
+   "name": "kinetic-ocean",
+   "title": "kinetic-ocean",
+   "description": "336 columns, each on its own phase of one travelling wave, with 24 emissive crests",
+   "bytes": 208085,
+   "routes": 720,
+   "defs": 722,
+   "types": 14,
+   "census": {
+    "Shape": 336,
+    "Transform": 336,
+    "TimeSensor": 2,
+    "PositionInterpolator": 336,
+    "ColorInterpolator": 24
+   },
+   "cam": {
+    "target": [
+     0,
+     -0.3779,
+     0.2629
+    ],
+    "yaw": 0,
+    "pitch": 0.62,
+    "dist": 18.722,
+    "fov": 0.85
+   }
+  },
+  {
+   "id": "L:large/last-orchard",
+   "set": "large",
+   "name": "last-orchard",
+   "title": "last-orchard",
+   "description": "The Last Orchard of a Dying Star, from the Director prompt that was too big for one reply; written by Claude Code. Click the star for the finale. Heavy with three engines: choose x3d.wgpu only to watch it",
+   "bytes": 1297809,
+   "routes": 1683,
+   "defs": 1712,
+   "types": 26,
+   "census": {
+    "Shape": 3627,
+    "Transform": 4248,
+    "TimeSensor": 29,
+    "TouchSensor": 1,
+    "PositionInterpolator": 471,
+    "OrientationInterpolator": 369,
+    "ColorInterpolator": 1,
+    "ParticleSystem": 8
+   },
+   "cam": {
+    "target": [
+     0,
+     3.1677,
+     -1.1688
+    ],
+    "yaw": 0,
+    "pitch": 0.3,
+    "dist": 31.579,
+    "fov": 0.85
+   }
+  },
+  {
+   "id": "L:large/life-on-a-torus",
+   "set": "large",
+   "name": "life-on-a-torus",
+   "title": "life-on-a-torus",
+   "description": "Conway's Game of Life on a 32 by 16 torus: five gliders circle the doughnut, and after 128 generations the loop closes exactly",
+   "bytes": 428963,
+   "routes": 770,
+   "defs": 772,
+   "types": 15,
+   "census": {
+    "Shape": 896,
+    "Transform": 1282,
+    "TimeSensor": 2,
+    "PositionInterpolator": 384,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     -0.3502,
+     0.393
+    ],
+    "yaw": 0,
+    "pitch": 0.8544,
+    "dist": 23.005,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/light-organ",
+   "set": "large",
+   "name": "light-organ",
+   "title": "light-organ",
+   "description": "48 clickable keys in two manuals; each press dips the key, lights it and throws a column of light",
+   "bytes": 74934,
+   "routes": 342,
+   "defs": 441,
+   "types": 18,
+   "census": {
+    "Shape": 103,
+    "Transform": 154,
+    "TimeSensor": 51,
+    "TouchSensor": 48,
+    "PositionInterpolator": 96,
+    "OrientationInterpolator": 3,
+    "ColorInterpolator": 48
+   },
+   "cam": {
+    "target": [
+     0,
+     0.7747,
+     -0.3343
+    ],
+    "yaw": 0,
+    "pitch": 0.38,
+    "dist": 15.435,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/living-reef",
+   "set": "large",
+   "name": "living-reef",
+   "title": "living-reef",
+   "description": "150 kelp stalks of three nested swaying joints, 30 jellyfish, 364 fish in fourteen schools, 2,600 pieces of rock and coral",
+   "bytes": 8434,
+   "routes": 12,
+   "defs": 16,
+   "types": 19,
+   "census": {
+    "Shape": 14,
+    "Transform": 24,
+    "TimeSensor": 4,
+    "PositionInterpolator": 2,
+    "OrientationInterpolator": 4
+   },
+   "cam": {
+    "target": [
+     0,
+     2.8787,
+     -0.5926
+    ],
+    "yaw": 0,
+    "pitch": 0.12,
+    "dist": 17.72,
+    "fov": 0.85
+   }
+  },
+  {
+   "id": "L:large/lorenz-butterfly",
+   "set": "large",
+   "name": "lorenz-butterfly",
+   "title": "lorenz-butterfly",
+   "description": "the Lorenz butterfly drawn in 2,600 points, 120 comets riding it, and two twins starting a thousandth apart that part ways",
+   "bytes": 732756,
+   "routes": 246,
+   "defs": 368,
+   "types": 17,
+   "census": {
+    "Shape": 2722,
+    "Transform": 2723,
+    "TimeSensor": 122,
+    "PositionInterpolator": 122,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0.001,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0.0416,
+    "dist": 24.021,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/megacity",
+   "set": "large",
+   "name": "megacity",
+   "title": "megacity",
+   "description": "10,800 tower blocks with pulsing windows, 480 cars on twelve sky lanes, 36 airships, and a spire in seven counter-rotating halos",
+   "bytes": 7744,
+   "routes": 8,
+   "defs": 12,
+   "types": 20,
+   "census": {
+    "Shape": 12,
+    "Transform": 15,
+    "TimeSensor": 4,
+    "PositionInterpolator": 1,
+    "OrientationInterpolator": 2,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     4.8165,
+     -1.8529
+    ],
+    "yaw": 0,
+    "pitch": 0.32,
+    "dist": 54.626,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/murmuration",
+   "set": "large",
+   "name": "murmuration",
+   "title": "murmuration",
+   "description": "420 birds in one folding flock over 1,600 terrain blocks, 700 trees and 18 windmills at sunset",
+   "bytes": 9801,
+   "routes": 6,
+   "defs": 10,
+   "types": 20,
+   "census": {
+    "Shape": 12,
+    "Transform": 17,
+    "TimeSensor": 4,
+    "PositionInterpolator": 1,
+    "OrientationInterpolator": 2
+   },
+   "cam": {
+    "target": [
+     0,
+     5.5009,
+     -0.955
+    ],
+    "yaw": 0,
+    "pitch": 0.06,
+    "dist": 25,
+    "fov": 0.9
+   }
+  },
+  {
+   "id": "L:large/particle-forge",
+   "set": "large",
+   "name": "particle-forge",
+   "title": "particle-forge",
+   "description": "2400 instanced pins turn under a 50 000 particle GPU fountain, inside three instanced rings",
+   "bytes": 174417,
+   "routes": 8,
+   "defs": 10,
+   "types": 21,
+   "census": {
+    "Shape": 4,
+    "Transform": 7,
+    "TimeSensor": 2,
+    "OrientationInterpolator": 4,
+    "ParticleSystem": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     -0.1281,
+     0.0476
+    ],
+    "yaw": 0,
+    "pitch": 0.36,
+    "dist": 15.977,
+    "fov": 0.7854
+   }
+  },
+  {
+   "id": "L:large/robot-factory",
+   "set": "large",
+   "name": "robot-factory",
+   "title": "robot-factory",
+   "description": "72 robot arms of four nested joints, 80 crates on five conveyors, and a hall of columns, trusses, rollers and windows",
+   "bytes": 9021,
+   "routes": 12,
+   "defs": 15,
+   "types": 19,
+   "census": {
+    "Shape": 26,
+    "Transform": 31,
+    "TimeSensor": 3,
+    "PositionInterpolator": 1,
+    "OrientationInterpolator": 4,
+    "ColorInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     1.4687,
+     -0.5681
+    ],
+    "yaw": 0,
+    "pitch": 0.33,
+    "dist": 20.156,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/rubik-engine",
+   "set": "large",
+   "name": "rubik-engine",
+   "title": "rubik-engine",
+   "description": "a 5x5x5 and two 3x3x3 cubes: eighteen real slice turns scramble them, the same turns reversed solve them",
+   "bytes": 188038,
+   "routes": 306,
+   "defs": 312,
+   "types": 15,
+   "census": {
+    "Shape": 412,
+    "Transform": 568,
+    "TimeSensor": 6,
+    "OrientationInterpolator": 153
+   },
+   "cam": {
+    "target": [
+     0.0003,
+     -0.0004,
+     0
+    ],
+    "yaw": 0.353,
+    "pitch": 0.3763,
+    "dist": 21.772,
+    "fov": 0.78
+   }
+  },
+  {
+   "id": "L:large/seven-shell-firework",
+   "set": "large",
+   "name": "seven-shell-firework",
+   "title": "seven-shell-firework",
+   "description": "one click launches seven staggered shells; each bursts into 30 sparks on their own ballistic arcs",
+   "bytes": 127680,
+   "routes": 451,
+   "defs": 452,
+   "types": 18,
+   "census": {
+    "Shape": 227,
+    "Transform": 227,
+    "TimeSensor": 1,
+    "TouchSensor": 1,
+    "PositionInterpolator": 218,
+    "ColorInterpolator": 7
+   },
+   "cam": {
+    "target": [
+     0,
+     5,
+     -0.5372
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 23.537,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/spiral-galaxy",
+   "set": "large",
+   "name": "spiral-galaxy",
+   "title": "spiral-galaxy",
+   "description": "36 star rings in differential rotation around a pulsing core, 90 worlds on tilted orbits with their own moons, and two precessing jets",
+   "bytes": 4880,
+   "routes": 8,
+   "defs": 12,
+   "types": 18,
+   "census": {
+    "Shape": 6,
+    "Transform": 10,
+    "TimeSensor": 4,
+    "PositionInterpolator": 2,
+    "OrientationInterpolator": 2
+   },
+   "cam": {
+    "target": [
+     0,
+     0.0817,
+     -0.0481
+    ],
+    "yaw": 0,
+    "pitch": 0.53,
+    "dist": 25.554,
+    "fov": 0.8
+   }
+  },
+  {
+   "id": "L:large/strandwalker",
+   "set": "large",
+   "name": "strandwalker",
+   "title": "strandwalker",
+   "description": "a twelve-legged walking machine: three nested joints a leg in a wave gait, a rippling spine, a scanning head, sails",
+   "bytes": 53376,
+   "routes": 110,
+   "defs": 114,
+   "types": 18,
+   "census": {
+    "Shape": 174,
+    "Transform": 205,
+    "TimeSensor": 4,
+    "PositionInterpolator": 6,
+    "OrientationInterpolator": 43,
+    "ColorInterpolator": 6
+   },
+   "cam": {
+    "target": [
+     -0.7833,
+     1.7293,
+     -0.1013
+    ],
+    "yaw": 0.5749,
+    "pitch": 0.233,
+    "dist": 18.493,
+    "fov": 0.75
+   }
+  },
+  {
+   "id": "L:large/two-faced-sculpture",
+   "set": "large",
+   "name": "two-faced-sculpture",
+   "title": "two-faced-sculpture",
+   "description": "one sculpture of flying voxels that reads X3D4 from the front and GLTF after a quarter turn, then bursts and reassembles",
+   "bytes": 164853,
+   "routes": 522,
+   "defs": 523,
+   "types": 15,
+   "census": {
+    "Shape": 260,
+    "Transform": 261,
+    "TimeSensor": 1,
+    "PositionInterpolator": 260,
+    "OrientationInterpolator": 1
+   },
+   "cam": {
+    "target": [
+     0,
+     0,
+     0
+    ],
+    "yaw": 0,
+    "pitch": 0,
+    "dist": 190,
+    "fov": 0.135
+   }
+  },
+  {
+   "id": "L:large/wave-pendulum",
+   "set": "large",
+   "name": "wave-pendulum",
+   "title": "wave-pendulum",
+   "description": "sixty pendulums, pendulum i swinging 40+i times a minute: travelling waves, braids and a realignment every sixty seconds",
+   "bytes": 91958,
+   "routes": 120,
+   "defs": 180,
+   "types": 16,
+   "census": {
+    "Shape": 291,
+    "Transform": 411,
+    "TimeSensor": 60,
+    "OrientationInterpolator": 60
+   },
+   "cam": {
+    "target": [
+     0.5891,
+     -1.8801,
+     0.1233
+    ],
+    "yaw": 0.4835,
+    "pitch": 0.2472,
+    "dist": 21.989,
+    "fov": 0.82
+   }
+  }
+ ]
+}

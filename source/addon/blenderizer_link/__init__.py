@@ -94,7 +94,8 @@ def shot(cam, w=256, h=256):
         raise RuntimeError("workbench engine unavailable: %s" % e)
     sh = sc.display.shading
     sh.light = "FLAT"
-    sh.color_type = "VERTEX" if _state["scene"] == "G2" else "MATERIAL"  # G2's colour lives in its "Color" attribute
+    # scenes whose colour lives in a "Color" attribute (G2, G8): the list is in scenes.py, which reloads without a restart
+    sh.color_type = "VERTEX" if _state["scene"] in getattr(scenes, "VERTEX_COLOUR", ("G2",)) else "MATERIAL"
     sc.display.render_aa = "OFF"
     r.film_transparent = True
     sc.view_settings.view_transform = "Standard"

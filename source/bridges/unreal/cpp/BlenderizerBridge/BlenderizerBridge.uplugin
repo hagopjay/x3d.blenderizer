@@ -1,0 +1,11 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1-prototype",
+  "FriendlyName": "Blenderizer Bridge",
+  "Description": "Loads the Blenderizer hub's current scene (X3D translated to a composed OpenUSD stage, with a UsdPhysics layer) into the level. Prototype: not yet compiled.",
+  "Category": "Importers",
+  "CanContainContent": false,
+  "Modules": [ { "Name": "BlenderizerBridge", "Type": "Editor", "LoadingPhase": "PostEngineInit" } ],
+  "Plugins": [ { "Name": "USDImporter", "Enabled": true } ]
+}

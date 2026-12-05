@@ -8,12 +8,17 @@ export async function pngPixels(b64, w = 256, h = 256) { const img = await creat
 
 export function unlitProbe(xml) {  // the exporter-honesty view: each material's own colour, no lighting, black sky
   return viewOnly(xml).replace(/<ROUTE[^>]*\/>/g, '').replace(/<PhysicalMaterial([^>]*?)baseColor="([^"]*)"[^>]*?\/>/g, (m, a, c) => `<UnlitMaterial${a.replace(/\s(metallic|roughness)="[^"]*"/g, '')}emissiveColor="${c}"/>`)
+    // classic Material (the library's scenes): its diffuseColor is the colour Blender holds; keep DEF and transparency only
+    .replace(/<Material\b([^>]*?)\/>/g, (m, a) => { const g = (n) => (a.match(new RegExp(`\\s${n}="([^"]*)"`)) || [])[1]; const def = g('DEF'), t = g('transparency');
+      return `<UnlitMaterial${def ? ` DEF="${def}"` : ''} emissiveColor="${g('diffuseColor') || '0.8 0.8 0.8'}"${t ? ` transparency="${t}"` : ''}/>`; })
     .replace(/<Background[^>]*\/>/, '<Background skyColor="0 0 0"/>');
 }
 
 /** X_ITE (browser `b` on x3d-canvas `el`) draws the unlit probe; returns its 256×256 RGBA pixels. */
 export async function probePixels(b, el, xml) {
-  b.setBrowserOption('Antialiased', false); b.setBrowserOption('ColorSpace', 'LINEAR');
+  // the colour space follows the document's materials, as X_ITE's own default does (LINEAR_WHEN_PHYSICAL_MATERIAL):
+  // PhysicalMaterial values are linear; classic Material values are sRGB. Both are drawn unlit below, so say which here.
+  b.setBrowserOption('Antialiased', false); b.setBrowserOption('ColorSpace', /<PhysicalMaterial\b/.test(xml) ? 'LINEAR' : 'SRGB');
   const s = await b.createX3DFromString(unlitProbe(xml)); await b.replaceWorld(s);
   for (let i = 0; i < 4; i++) await b.nextFrame();
   const src = el.shadowRoot ? el.shadowRoot.querySelector('canvas') : el.querySelector('canvas');
@@ -35,7 +40,13 @@ export function compare(bl, xi) {  // Blender's alpha is its mask; X_ITE's mask 
 export const grade = (iou, p95, off48) => (iou >= 0.9 && p95 <= 16 && off48 <= 0.005 ? 'AGREE' : iou >= 0.8 && p95 <= 32 && off48 <= 0.02 ? 'NEAR' : 'FAR');
 
 /** Control 1c's fault: per-vertex colour channels rotated (R→G→B), or the first non-ground material recoloured. */
-export function colourSwap(doc) {
+/** Every material colour in the document set to one blue: the library's control (its scenes mix Material, Physical and
+ *  Unlit, and "the first material" can be a sliver nobody sees). Returns the document unchanged if it has no colours. */
+export function recolourAll(doc, rgb = '0.1 0.3 0.9') {
+  return doc.replace(/(<(?:Material|PhysicalMaterial|UnlitMaterial)\b[^>]*?\s(?:diffuseColor|baseColor|emissiveColor)=")[^"]*"/g, (m, h) => (/<Material\b/.test(h) && /emissiveColor="$/.test(h) ? m : `${h}${rgb}"`));
+}
+export function colourSwap(doc, { all = false } = {}) {
+  if (all) { const out = recolourAll(doc); return { doc: out, perVertex: false, all: true }; }
   const perVertex = /<Color(RGBA)?\s+[^>]*color="/.test(doc);
   const out = perVertex ? doc.replace(/(<Color(RGBA)?\s+[^>]*color=")([^"]*)"/, (m, a, rgba, v) => { const n = v.trim().split(/\s+/), k = rgba ? 4 : 3; for (let i = 0; i + 2 < n.length; i += k) { const r = n[i]; n[i] = n[i + 2]; n[i + 2] = n[i + 1]; n[i + 1] = r; } return a + n.join(' ') + '"'; }) : M2.recolour(doc, [0.1, 0.3, 0.9]);
   return { doc: out, perVertex };

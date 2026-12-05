@@ -7,15 +7,19 @@ export function docCensus(xml) {
   const d = P(xml), defs = new Map();
   for (const e of d.querySelectorAll('[DEF]')) defs.set(e.getAttribute('DEF'), e);
   // a CollidableShape's Shape is collision geometry for the physics, not drawn: not counted
-  let tris = 0; const shapes = [...d.getElementsByTagName('Shape')].filter((s) => !s.closest('CollidableShape'));
+  // a Switch draws only its chosen child (whichChoice, -1 = none): shapes under the others are not drawn, so not counted
+  const hidden = (el) => { for (let p = el; p && p.parentElement; p = p.parentElement) { const sw = p.parentElement; if (sw.tagName === 'Switch') { const k = +(sw.getAttribute('whichChoice') ?? -1), kids = [...sw.children].filter((c) => !/^(IS|metadata|Metadata)/.test(c.tagName) && c.getAttribute('containerField') !== 'metadata'); if (kids.indexOf(p) !== k) return true; } } return false; };
+  let tris = 0; const shapes = [...d.getElementsByTagName('Shape')].filter((s) => !s.closest('CollidableShape') && !hidden(s));
+  const prims = {};
   for (const s of shapes) {
+    const pr = [...s.children].find((c) => /^(Box|Sphere|Cylinder|Cone|Capsule|Torus|Disk2D|Rectangle2D|Text|ElevationGrid|Extrusion)$/.test(c.tagName)); if (pr) prims[pr.tagName] = (prims[pr.tagName] || 0) + 1;
     let g = [...s.children].find((c) => /^(IndexedFaceSet|IndexedTriangleSet)$/.test(c.tagName)); if (!g) continue;
     if (g.getAttribute('USE')) g = defs.get(g.getAttribute('USE')); if (!g) continue;
     if (g.tagName === 'IndexedTriangleSet') tris += nums(g.getAttribute('index')).length / 3;
     else { let n = 0; for (const v of nums(g.getAttribute('coordIndex'))) { if (v < 0) { if (n >= 3) tris += n - 2; n = 0; } else n++; } if (n >= 3) tris += n - 2; }
   }
   const count = (re) => [...d.getElementsByTagName('*')].filter((e) => re.test(e.tagName) && !e.getAttribute('USE')).length;
-  return { shapes: shapes.length, triangles: tris, lights: count(/^(DirectionalLight|PointLight|SpotLight)$/), viewpoints: count(/^Viewpoint$/), routes: d.getElementsByTagName('ROUTE').length };
+  return { prims, shapes: shapes.length, triangles: tris, lights: count(/^(DirectionalLight|PointLight|SpotLight)$/), viewpoints: count(/^Viewpoint$/), routes: d.getElementsByTagName('ROUTE').length };
 }
 
 /** Witness 3: every scattered rock sits on the exported terrain (|dz| small) and on a face no steeper than Max Slope. */
@@ -87,5 +91,10 @@ export const WGPU_CAPS = {
 /** Failing control for witness 1: the scene's own (non-ground) material recoloured in the document after Blender rendered. */
 export function recolour(xml, rgb) {
   let done = false;
+  if (!/<PhysicalMaterial\b/.test(xml)) {   // classic Material (library scenes): the most common diffuseColor, everywhere it is used
+    const n = {}; for (const [, c] of xml.matchAll(/<Material\b[^>]*?\sdiffuseColor="([^"]*)"/g)) n[c] = (n[c] || 0) + 1;
+    const top = Object.entries(n).sort((p, q) => q[1] - p[1])[0]; if (!top) return xml;
+    return xml.replace(/(<Material\b[^>]*?\sdiffuseColor=")([^"]*)"/g, (m, h, c) => (c === top[0] ? `${h}${rgb.join(' ')}"` : m));
+  }
   return xml.replace(/<PhysicalMaterial(?![^>]*DEF="MA_Soil")([^>]*?)baseColor="[^"]*"/g, (m, a) => (done ? m : ((done = true), `<PhysicalMaterial${a}baseColor="${rgb.join(' ')}"`)));
 }

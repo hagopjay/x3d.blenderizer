@@ -95,3 +95,55 @@ header .mode { margin-left: 0; } #fire-now:disabled { opacity: .45; cursor: defa
 .look .off { opacity: .4; pointer-events: none; }
 .look-master { display: flex; gap: 6px; margin-bottom: 4px; } .look-master button { flex: 1; font-size: 11px; padding: 2px 6px; } .look-master button.on { border-color: var(--acc); color: var(--acc); }
 .look-info { margin: 4px 0 0; color: var(--mute); font-size: 10px; line-height: 1.35; }
+/* library card (tile A, library scenes) */
+#lib-card { font-size: 11.5px; padding: 4px 2px 8px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+#lib-card[hidden] { display: none; }
+#lib-card b { font-size: 13px; } #lib-card p { margin: 3px 0; color: var(--fg); } #lib-card .lib-census, #lib-card .lib-how { color: var(--mute); font-size: 10.5px; }
+.lib-src { display: flex; gap: 4px; flex-wrap: wrap; margin: 4px 0; } .lib-src button { font-size: 10.5px; padding: 2px 6px; } .lib-src button.on { border-color: var(--acc); color: var(--acc); }
+#tour table.cat th:first-child { text-align: left; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tour table.cat td { padding: 2px 6px; font-size: 11px; white-space: nowrap; } #tour table.cat td.far { color: var(--far); }
+
+/* tile F: the composed USD stage; tiles F and H can grow over the page */
+.tile .grow { margin-left: auto; }
+.tile.big { position: fixed; inset: 48px 40px 24px; z-index: 30; box-shadow: 0 20px 60px rgba(0,0,0,.6); }
+#usd-tabs { display: flex; gap: 4px; }
+#usd-body { flex: 1; min-height: 0; overflow: auto; font-size: 11px; }
+#usd-body.usd-stage { display: grid; grid-template-columns: minmax(200px, 1fr) 1.4fr; gap: 8px; overflow: hidden; }
+.usd-left { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+.usd-left input { background: #101216; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; font: inherit; }
+.usd-left .tree { flex: 1; overflow: auto; background: #101216; border-radius: 6px; padding: 4px 0; font: 10.5px/1.5 ui-monospace, Menlo, monospace; min-height: 60px; }
+.prim { cursor: pointer; white-space: nowrap; padding-right: 6px; }
+.prim:hover { background: #1a1d23; } .prim.on { background: #1e2a33; color: #fff; }
+.prim .t { color: var(--mute); } .prim.comp::after { content: " ◆"; color: var(--acc); font-size: 9px; }
+.chip { font-style: normal; font-size: 9.5px; padding: 0 5px; border-radius: 99px; background: #23262d; color: var(--mute); margin-left: 4px; }
+.chip.ph { background: #14303a; color: var(--acc); }
+.layers { display: flex; flex-direction: column; gap: 2px; }
+.layers .layer { display: grid; grid-template-columns: 14px auto; column-gap: 6px; }
+.layers .layer .n { grid-row: span 2; color: var(--acc); font-weight: 700; }
+.layers .layer a { color: var(--fg); font-family: ui-monospace, Menlo, monospace; font-size: 10.5px; }
+.layers .layer small { color: var(--mute); grid-column: 2; }
+.cap { color: var(--mute); font-size: 10.5px; margin: 4px 0 2px; }
+small.mute { color: var(--mute); display: block; margin-top: 4px; font-size: 10.5px; }
+.usd-insp { overflow: auto; min-height: 0; }
+.usd-insp .path { font: 600 11px ui-monospace, Menlo, monospace; } .usd-insp .ty { color: var(--mute); margin-bottom: 3px; }
+.usd-insp .chips .chip { margin: 0 4px 2px 0; display: inline-block; }
+table.props, table.cmap, table.ptab { border-collapse: collapse; width: 100%; font-size: 10.5px; }
+table.props th, table.cmap th, table.ptab th { text-align: left; color: var(--mute); font-weight: 500; border-bottom: 1px solid var(--line); padding: 2px 4px; position: sticky; top: 0; background: var(--tile); }
+table.props td, table.cmap td, table.ptab td { padding: 2px 4px; border-bottom: 1px solid #1d2026; vertical-align: top; }
+table.props td:first-child { font-family: ui-monospace, Menlo, monospace; }
+table.props tr.stack td:last-child { color: var(--acc); } table.props tr.ts td:nth-child(3) { color: var(--ok); }
+table.cmap .st { font-style: normal; padding: 0 6px; border-radius: 99px; font-size: 9.5px; background: #23262d; white-space: nowrap; }
+tr.s-carried .st { color: var(--ok); } tr.s-reshaped .st { color: var(--acc); } tr.s-hub .st { color: var(--acc); background: #14303a; }
+tr.s-lost .st, tr.s-no-home .st { color: var(--near); }
+#usd-body.usd-text { display: flex; flex-direction: column; gap: 4px; } #usd-body.usd-text .layers { flex-direction: row; flex-wrap: wrap; }
+#usd-body.usd-text pre { flex: 1; margin: 0; overflow: auto; font: 10px/1.35 ui-monospace, Menlo, monospace; background: #101216; border-radius: 6px; padding: 6px; color: #c9c6bf; }
+
+/* tile H: the physics bridge card spans the dock */
+#dock .card.phys { grid-column: 1 / -1; }
+.plive canvas { width: 100%; height: 64px; display: block; background: #101216; border-radius: 6px; margin-top: 4px; }
+.pread { font: 10.5px/1.4 ui-monospace, Menlo, monospace; margin: 3px 0; font-variant-numeric: tabular-nums; }
+table.ptab td.k { color: var(--mute); white-space: nowrap; } table.ptab td.warn { color: var(--near); }
+.sw { display: inline-block; width: 14px; height: 2px; vertical-align: middle; } .sw.ke { background: var(--acc); } .sw.e { background: var(--mute); }
+#usd-tabs .tab, #usd-body .layers .tab { margin-left: 0; }
+#dock .card.bridge { grid-column: span 2; } #dock .card ol { margin: 4px 0 0 16px; padding: 0; font-size: 10.5px; color: var(--mute); }
+#dock .card details { font-size: 10.5px; margin-top: 3px; } #dock .card details summary { cursor: pointer; color: var(--acc); }

@@ -17,11 +17,11 @@
 <body>
 <header>
   <div class="brand"><b>Blenderizer</b> <span>v2 · the Loom Room</span></div>
-  <label id="scene-name">Scene <select id="scene-sel"><option value="G1">G1 · phyllotaxis bloom</option><option value="G2">G2 · spiral ribbon</option><option value="G3">G3 · terrain + slope scatter</option><option value="G4">G4 · drape (simulation zone)</option><option value="G5">G5 · captured splats (Niantic samples)</option><option value="G6">G6 · rockfall (Bullet rigid bodies)</option></select></label>
+  <label id="scene-name">Scene <select id="scene-sel"><option value="G1">G1 · phyllotaxis bloom</option><option value="G2">G2 · spiral ribbon</option><option value="G3">G3 · terrain + slope scatter</option><option value="G4">G4 · drape (simulation zone)</option><option value="G5">G5 · captured splats (Niantic samples)</option><option value="G6">G6 · rockfall (Bullet rigid bodies)</option><option value="G7">G7 · Game of Life on a torus (Simulation Zone, 112 nodes)</option><option value="G8">G8 · Julia-set landscape (Repeat Zone)</option><option value="G9">G9 · procedural city</option></select></label>
   <div id="mode" class="mode">connecting…</div>
   <div id="agent-pill" class="agent-pill">agent: …</div><button id="fire-now">fire now</button><button id="escalate">escalate</button>
   <div id="verdict" class="verdict">referee: waiting</div>
-  <button id="angles" title="each engine tile from its own angle, or all four from Blender's camera">angles</button><button id="tour-run" title="every scene: rebuild in Blender, all witnesses, all failing controls">run tour</button><button id="tour-show">scoreboard</button>
+  <button id="angles" title="each engine tile from its own angle, or all four from Blender's camera">angles</button><button id="tour-run" title="every scene: rebuild in Blender, all witnesses, all failing controls">run tour</button><button id="tour-show">scoreboard</button><button id="lib-run" title="all 84 library scenes through Blender: import, export, witnesses 1/1c/6/17 (shows the last sweep if there is one)">library</button>
 </header>
 <main>
   <section class="tile a" id="tA">
@@ -29,7 +29,7 @@
     <div class="a-body">
       <div id="gwrap"><svg id="graph" aria-label="Geometry-node graph, read-only mirror"></svg></div>
       <div class="a-side">
-        <div id="params"></div>
+        <div id="lib-card" hidden></div><div id="params"></div>
         <img id="shot" alt="Blender's own render of the scene from the shared camera">
         <div class="cap">Blender's own render (Workbench, flat) from the referee camera</div>
       </div>
@@ -40,10 +40,10 @@
   <section class="tile eng" id="tD"><h2><span class="dot"></span>D · three.js <em>x3d.threejs bridge</em></h2><canvas id="three"></canvas><div class="foot" id="fD"></div></section>
   <section class="tile eng" id="tE"><h2><span class="dot"></span>E · x3d.wgpu <em>Rust · WebGPU</em></h2><canvas id="wgpu"></canvas><div class="foot" id="fE"></div></section>
   <section class="tile g" id="tG"><h2><span class="dot"></span>G · Referee</h2><div id="wit"></div><div class="ctl"><button id="run-wit">Run witnesses</button><button id="run-ctl">Run failing controls</button></div></section>
-  <section class="tile usd" id="tF"><h2><span class="dot"></span>F · OpenUSD <em id="usd-meta"></em></h2><div id="usd"><div id="usd-sum"></div><div class="usd-cols"><pre id="usd-tree"></pre><pre id="usd-text"></pre></div></div></section>
+  <section class="tile usd" id="tF"><h2><span class="dot"></span>F · OpenUSD <em id="usd-meta"></em><button class="tab grow" data-grow="tF" title="expand this tile">expand</button></h2><div id="usd"><div id="usd-sum"></div><nav id="usd-tabs"></nav><div id="usd-body"></div></div></section>
   <section class="tile agent" id="tI"><h2><span class="dot"></span>I · Agent <em>model replies are opinions; the referee gives verdicts</em></h2><div id="ticker"></div></section>
   <section class="tile ribbon" id="tX"><h2><span class="dot"></span>x3dom ribbon <em>1.8.3 beside X_ITE, shown not graded</em><button id="x3dom-now" class="tab">frame now</button></h2><div id="ribbon"></div><div id="census">census after the first frame</div><iframe id="x3dom-frame" src="x3dom.html" title="x3dom renderer" tabindex="-1"></iframe></section>
-  <section class="tile dock" id="tH"><h2><span class="dot"></span>H · Endpoints <em>what each would receive; nothing is sent</em></h2><div id="dock"></div></section>
+  <section class="tile dock" id="tH"><h2><span class="dot"></span>H · Endpoints <em>what each would receive; nothing is sent</em><button class="tab grow" data-grow="tH" title="expand this tile">expand</button></h2><div id="dock"></div></section>
 </main>
 <div id="probe-wrap" aria-hidden="true"><x3d-canvas id="probe" splashScreen="false" contextMenu="false" notifications="false"></x3d-canvas></div>
 <canvas id="conv-unused" hidden></canvas>

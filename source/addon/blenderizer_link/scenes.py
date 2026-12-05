@@ -1,5 +1,6 @@
 """Showcase scenes built as real geometry-node trees. Each builder is idempotent: it replaces its own object and node group."""
 import math
+import os
 import bpy
 
 GOLDEN_DEG = 180.0 * (3.0 - math.sqrt(5.0))  # 137.5077...
@@ -628,12 +629,279 @@ def ensure_stage(ground=True):
         sc.collection.objects.link(lo)
 
 
-BUILDERS = {"G1": build_g1, "G2": build_g2, "G3": build_g3, "G4": build_g4, "G5": build_g5, "G6": build_g6}
+# ---------- G7–G9: the wild graphs from the Blender tour (work/blender-tour/wild.py), ported as live showcases ----------
+# Their animations ran on Scene Time; here each time input is a slider (an agent input), because the X3D is a still of
+# frame 1 (G4 is the only scene whose simulation is baked into the document). Shader tricks that X3D can't carry (emission
+# from brick textures, glare) are dropped: colours are flat or stored per vertex, so witness 1 can grade them.
+
+class _W:
+    """Terse node helpers over a group made by _group(): w.n(type, **inputs), w.l(a, b), w.math(op, a, b)."""
+
+    def __init__(self, ng):
+        self.t = ng
+        self.gin = ng.nodes.new("NodeGroupInput")
+        self.gout = ng.nodes.new("NodeGroupOutput")
+
+    def i(self, name):
+        return self.gin.outputs[name]
+
+    def n(self, kind, props=None, **inputs):
+        node = self.t.nodes.new(kind)
+        for k, v in (props or {}).items():
+            setattr(node, k, v)
+        for k, v in inputs.items():
+            sock = node.inputs[k.replace("_", " ")]
+            if hasattr(v, "is_output"):
+                self.t.links.new(v, sock)
+            else:
+                sock.default_value = v
+        return node
+
+    def l(self, a, b):
+        return self.t.links.new(a, b)
+
+    def math(self, op, a, b=None, c=None):
+        node = self.n("ShaderNodeMath", {"operation": op})
+        for sock, v in zip(node.inputs, (a, b, c)):
+            if v is None:
+                continue
+            if hasattr(v, "is_output"):
+                self.l(v, sock)
+            else:
+                sock.default_value = v
+        return node.outputs[0]
+
+    def vlen(self, v):
+        node = self.n("ShaderNodeVectorMath", {"operation": "LENGTH"})
+        self.l(v, node.inputs[0])
+        return node.outputs["Value"]
+
+    def xyz(self, v):
+        s = self.n("ShaderNodeSeparateXYZ")
+        self.l(v, s.inputs[0])
+        return s.outputs[0], s.outputs[1], s.outputs[2]
+
+    def comb(self, x, y, z):
+        c = self.n("ShaderNodeCombineXYZ")
+        for sock, v in zip(c.inputs, (x, y, z)):
+            if hasattr(v, "is_output"):
+                self.l(v, sock)
+            else:
+                sock.default_value = v
+        return c.outputs[0]
+
+    def attr(self, name):
+        return self.n("GeometryNodeInputNamedAttribute", {"data_type": "FLOAT"}, Name=name).outputs["Attribute"]
+
+    def store(self, geo, name, value, kind="FLOAT", domain="POINT"):
+        st = self.n("GeometryNodeStoreNamedAttribute", {"data_type": kind, "domain": domain}, Name=name)
+        self.l(geo, st.inputs["Geometry"])
+        self.l(value, st.inputs["Value"])
+        return st.outputs["Geometry"]
+
+    def tidy(self):
+        depth = {}
+
+        def walk(node, d, seen=()):
+            if node in seen or depth.get(node, -1) >= d or d > 80:
+                return
+            depth[node] = d
+            for out in node.outputs:
+                for link in out.links:
+                    walk(link.to_node, d + 1, seen + (node,))
+        for nd in self.t.nodes:
+            if not any(sk.is_linked for sk in nd.inputs):
+                walk(nd, 0)
+        cols = {}
+        for nd, d in depth.items():
+            cols.setdefault(d, []).append(nd)
+        for d, nds in cols.items():
+            for k, nd in enumerate(nds):
+                nd.location = (d * 220, -k * 170)
+
+
+def build_g7():
+    """G7 Game of Life on a 64 x 64 torus (wild.py "life", 112 nodes): a Simulation Zone keeps every cell; Sample Index
+    reads the 8 neighbours with wrapped indices; B3/S23. The X3D is the seeded starting board (frame 1)."""
+    N = 64
+    ng = _group("GN_Life", [("Seed", "NodeSocketInt", 7, 0, 99), ("Density", "NodeSocketFloat", 0.33, 0.1, 0.6),
+                            ("Cell", "NodeSocketFloat", 0.085, 0.04, 0.1)])
+    w = _W(ng)
+    grid = w.n("GeometryNodeMeshGrid", Size_X=N * 0.1, Size_Y=N * 0.1, Vertices_X=N, Vertices_Y=N)
+    pts = w.n("GeometryNodeMeshToPoints")
+    w.l(grid.outputs["Mesh"], pts.inputs["Mesh"])
+    rnd = w.n("FunctionNodeRandomValue", {"data_type": "BOOLEAN"})
+    w.l(w.i("Density"), rnd.inputs["Probability"])
+    w.l(w.i("Seed"), rnd.inputs["Seed"])
+    geo = w.store(pts.outputs["Points"], "alive", next(o for o in rnd.outputs if o.enabled))   # one output per data type: the live one
+    sim_in, sim_out = w.n("GeometryNodeSimulationInput"), w.n("GeometryNodeSimulationOutput")
+    sim_in.pair_with_output(sim_out)
+    w.l(geo, sim_in.inputs["Geometry"])
+    idx = w.n("GeometryNodeInputIndex").outputs[0]
+    row = w.math("FLOOR", w.math("DIVIDE", idx, N))
+    col = w.math("SUBTRACT", idx, w.math("MULTIPLY", row, N))
+    total = None
+    for dr in (-1, 0, 1):
+        for dc in (-1, 0, 1):
+            if dr == dc == 0:
+                continue
+            r2 = w.math("FLOORED_MODULO", w.math("ADD", row, dr), N)
+            c2 = w.math("FLOORED_MODULO", w.math("ADD", col, dc), N)
+            sm = w.n("GeometryNodeSampleIndex", {"data_type": "FLOAT", "domain": "POINT"})
+            w.l(sim_in.outputs["Geometry"], sm.inputs["Geometry"])
+            w.l(w.attr("alive"), sm.inputs["Value"])
+            w.l(w.math("ADD", w.math("MULTIPLY", r2, N), c2), sm.inputs["Index"])
+            total = sm.outputs["Value"] if total is None else w.math("ADD", total, sm.outputs["Value"])
+    alive = w.attr("alive")
+    nxt = w.math("MAXIMUM", w.math("COMPARE", total, 3.0, 0.1), w.math("MULTIPLY", alive, w.math("COMPARE", total, 2.0, 0.1)))
+    w.l(w.store(sim_in.outputs["Geometry"], "alive", nxt), sim_out.inputs["Geometry"])
+    cube = w.n("GeometryNodeMeshCube")
+    w.l(w.comb(w.i("Cell"), w.i("Cell"), w.i("Cell")), cube.inputs["Size"])
+    inst = w.n("GeometryNodeInstanceOnPoints")
+    w.l(sim_out.outputs["Geometry"], inst.inputs["Points"])
+    w.l(cube.outputs["Mesh"], inst.inputs["Instance"])
+    w.l(w.math("GREATER_THAN", w.attr("alive"), 0.5), inst.inputs["Selection"])
+    mat = w.n("GeometryNodeSetMaterial")
+    mat.inputs["Material"].default_value = _material("LifeCell", (0.2, 0.85, 0.45))
+    w.l(inst.outputs["Instances"], mat.inputs["Geometry"])
+    w.l(mat.outputs["Geometry"], w.gout.inputs[0])
+    w.tidy()
+    return _object("G7_Life", ng)
+
+
+def build_g8():
+    """G8 Julia-set landscape (wild.py "julia"): a Repeat Zone iterates z <- z^2 + c on every vertex of a grid; the
+    escape count lifts the terrain and colours it (stored as the "Color" attribute, so the X3D carries it)."""
+    ng = _group("GN_Julia", [("Iterations", "NodeSocketInt", 24, 6, 40), ("Angle", "NodeSocketFloat", 2.2, 0.0, 6.28),
+                             ("Resolution", "NodeSocketInt", 200, 60, 300), ("Height", "NodeSocketFloat", 1.1, 0.2, 2.5)])
+    w = _W(ng)
+    grid = w.n("GeometryNodeMeshGrid", Size_X=8.0, Size_Y=8.0)
+    w.l(w.i("Resolution"), grid.inputs["Vertices X"])
+    w.l(w.i("Resolution"), grid.inputs["Vertices Y"])
+    cx = w.math("MULTIPLY", w.math("COSINE", w.i("Angle")), 0.7885)
+    cy = w.math("MULTIPLY", w.math("SINE", w.i("Angle")), 0.7885)
+    px, py, _ = w.xyz(w.n("GeometryNodeInputPosition").outputs[0])
+    geo = w.store(grid.outputs["Mesh"], "zx", w.math("MULTIPLY", px, 0.42))
+    geo = w.store(geo, "zy", w.math("MULTIPLY", py, 0.42))
+    geo = w.store(geo, "n", w.math("MULTIPLY", px, 0.0))
+    rep_in, rep_out = w.n("GeometryNodeRepeatInput"), w.n("GeometryNodeRepeatOutput")
+    rep_in.pair_with_output(rep_out)
+    w.l(w.i("Iterations"), rep_in.inputs["Iterations"])
+    w.l(geo, rep_in.inputs["Geometry"])
+    zx, zy, n = w.attr("zx"), w.attr("zy"), w.attr("n")
+    inside = w.math("LESS_THAN", w.math("ADD", w.math("MULTIPLY", zx, zx), w.math("MULTIPLY", zy, zy)), 4.0)
+    nzx = w.math("ADD", w.math("SUBTRACT", w.math("MULTIPLY", zx, zx), w.math("MULTIPLY", zy, zy)), cx)
+    nzy = w.math("ADD", w.math("MULTIPLY", w.math("MULTIPLY", zx, zy), 2.0), cy)
+    keep = []
+    for old, new in ((zx, nzx), (zy, nzy)):
+        sw = w.n("GeometryNodeSwitch", {"input_type": "FLOAT"})
+        w.l(inside, sw.inputs["Switch"]); w.l(old, sw.inputs["False"]); w.l(new, sw.inputs["True"])
+        keep.append(sw.outputs["Output"])
+    geo = w.store(rep_in.outputs["Geometry"], "zx", keep[0])
+    geo = w.store(geo, "zy", keep[1])
+    geo = w.store(geo, "n", w.math("ADD", n, inside))
+    w.l(geo, rep_out.inputs["Geometry"])
+    frac = w.math("DIVIDE", w.attr("n"), w.i("Iterations"))
+    escaped = w.math("LESS_THAN", frac, 0.98)
+    height = w.math("MULTIPLY", w.math("MULTIPLY", w.math("POWER", frac, 1.4), w.i("Height")), escaped)
+    setp = w.n("GeometryNodeSetPosition")
+    w.l(rep_out.outputs["Geometry"], setp.inputs["Geometry"])
+    w.l(w.comb(0.0, 0.0, height), setp.inputs["Offset"])
+    col = w.n("FunctionNodeCombineColor", {"mode": "HSV"})
+    w.l(w.math("SUBTRACT", 0.72, w.math("MULTIPLY", frac, 0.62)), col.inputs[0])
+    col.inputs[1].default_value = 0.85
+    w.l(w.math("ADD", 0.18, w.math("MULTIPLY", w.math("MULTIPLY", frac, escaped), 0.8)), col.inputs[2])
+    geo = w.store(setp.outputs["Geometry"], "Color", col.outputs["Color"], kind="FLOAT_COLOR")
+    mat = w.n("GeometryNodeSetMaterial")
+    mat.inputs["Material"].default_value = _material("JuliaGround", (1.0, 1.0, 1.0))
+    w.l(geo, mat.inputs["Geometry"])
+    w.l(mat.outputs["Geometry"], w.gout.inputs[0])
+    w.tidy()
+    return _object("G8_Julia", ng, color_attr=True)
+
+
+def build_g9():
+    """G9 procedural city (wild.py "city"): a grid's faces scaled into lots, extruded into towers along a noise skyline,
+    taller downtown. Rise was the clip's time; here it is an input."""
+    ng = _group("GN_City", [("Blocks", "NodeSocketInt", 34, 10, 48), ("Height", "NodeSocketFloat", 5.5, 1.0, 10.0),
+                            ("Lot", "NodeSocketFloat", 0.72, 0.4, 0.9), ("Seed", "NodeSocketInt", 3, 0, 99),
+                            ("Rise", "NodeSocketFloat", 1.0, 0.0, 1.0)])
+    w = _W(ng)
+    grid = w.n("GeometryNodeMeshGrid", Size_X=17.0, Size_Y=17.0)
+    verts = w.math("ADD", w.i("Blocks"), 1.0)
+    w.l(verts, grid.inputs["Vertices X"]); w.l(verts, grid.inputs["Vertices Y"])
+    lots = w.n("GeometryNodeScaleElements")
+    w.l(grid.outputs["Mesh"], lots.inputs["Geometry"]); w.l(w.i("Lot"), lots.inputs["Scale"])
+    pos = w.n("GeometryNodeInputPosition").outputs[0]
+    noise = w.n("ShaderNodeTexNoise", Scale=0.22, Detail=3.0)
+    w.l(pos, noise.inputs["Vector"])
+    centre = w.math("MAXIMUM", w.math("SUBTRACT", 1.0, w.math("DIVIDE", w.vlen(pos), 8.5)), 0.0)
+    rnd = w.n("FunctionNodeRandomValue", {"data_type": "FLOAT"}, Min=0.2, Max=1.0)
+    w.l(w.i("Seed"), rnd.inputs["Seed"])
+    tall = w.math("MULTIPLY", w.math("ADD", w.math("MULTIPLY", w.math("POWER", centre, 2.0), w.i("Height")), 0.3),
+                  w.math("MULTIPLY", next(o for o in rnd.outputs if o.enabled), w.math("ADD", noise.outputs["Fac"], 0.3)))
+    rise = w.math("MINIMUM", w.math("MAXIMUM", w.math("SUBTRACT", w.math("MULTIPLY", w.i("Rise"), 2.25),
+                                                       w.math("MULTIPLY", w.vlen(pos), 0.06)), 0.0), 1.0)
+    ext = w.n("GeometryNodeExtrudeMesh", {"mode": "FACES"}, Individual=True)
+    w.l(lots.outputs["Geometry"], ext.inputs["Mesh"])
+    w.l(w.math("ADD", w.math("MULTIPLY", tall, rise), 0.02), ext.inputs["Offset Scale"])
+    mat = w.n("GeometryNodeSetMaterial")
+    mat.inputs["Material"].default_value = _material("Towers", (0.36, 0.44, 0.58))
+    w.l(ext.outputs["Mesh"], mat.inputs["Geometry"])
+    w.l(mat.outputs["Geometry"], w.gout.inputs[0])
+    w.tidy()
+    return _object("G9_City", ng)
+
+
+VERTEX_COLOUR = ("G2", "G8")   # Blender's shot draws these by their "Color" attribute, not their material
+
+BUILDERS = {"G1": build_g1, "G2": build_g2, "G3": build_g3, "G4": build_g4, "G5": build_g5, "G6": build_g6,
+            "G7": build_g7, "G8": build_g8, "G9": build_g9}
+
+
+LIBRARY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "library")
+
+
+def build_library(scene_id):
+    """An authored X3D scene from library/ (ids "L:<set>/<name>"), imported by x3d-blender-io's own importer: Blender is
+    the router for these too. Everything the import makes is tagged bz_lib, so the next build removes exactly that."""
+    import re
+    m = re.fullmatch(r"L:(suite|large)/([a-z0-9-]+)", scene_id)
+    if not m:
+        raise ValueError("bad library id %r" % scene_id)
+    path = os.path.normpath(os.path.join(LIBRARY, m.group(1), m.group(2) + ".x3d"))
+    if not os.path.isfile(path):
+        raise FileNotFoundError("library has no %s" % scene_id)
+    for name in ("Ground", "Sun"):   # the showcases' stage would be exported with the scene: the file brings its own lights
+        if name in bpy.data.objects:
+            bpy.data.objects.remove(bpy.data.objects[name], do_unlink=True)
+    before = set(bpy.data.objects)
+    res = bpy.ops.import_scene.x3d(filepath=path)
+    if "FINISHED" not in res:
+        raise RuntimeError("x3d-blender-io import returned %s" % res)
+    made = [o for o in bpy.data.objects if o not in before]
+    for o in made:
+        o["bz_lib"] = scene_id
+    # Blender's shot is Workbench in MATERIAL colour, which draws a material's viewport colour (diffuse_color), not its
+    # shader. The importer sets the Principled BSDF's Base Color; copy that across so the shot shows what Blender holds.
+    for mat in {sl.material for o in made for sl in getattr(o, "material_slots", []) if sl.material}:
+        bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None) if mat.use_nodes and mat.node_tree else None
+        if bsdf:
+            c = bsdf.inputs["Base Color"].default_value
+            mat.diffuse_color = (c[0], c[1], c[2], mat.diffuse_color[3])
+    return {"imported": len(made), "path": os.path.basename(path)}
 
 
 def build(scene_id):
-    for o in list(bpy.data.objects):  # one showcase at a time: drop every other scene's objects
-        if o.name.split("_")[0] in BUILDERS and o.name.split("_")[0] != scene_id:
+    for o in list(bpy.data.objects):  # one showcase at a time: drop every other scene's objects (and the last library import)
+        if (o.name.split("_")[0] in BUILDERS and o.name.split("_")[0] != scene_id) or o.get("bz_lib"):
             bpy.data.objects.remove(o, do_unlink=True)
-    ensure_stage(ground=scene_id not in ("G3", "G5", "G6"))   # G3 has its terrain, G5 its captures' ground, G6 a floor
+    # the X3D importer keeps what Blender cannot build (ParticleSystem, Sound, ...) as x3d_* properties on the SCENE, and
+    # the exporter writes them back: without this a library scene's leftovers ride along in every later export
+    sc = bpy.context.scene
+    for k in [k for k in sc.keys() if k.startswith("x3d_")]:
+        del sc[k]
+    if scene_id.startswith("L:"):
+        return build_library(scene_id)
+    ensure_stage(ground=scene_id not in ("G3", "G5", "G6", "G7", "G8", "G9"))   # these bring their own ground, or none   # G3 has its terrain, G5 its captures' ground, G6 a floor
     return BUILDERS[scene_id]()

@@ -298,3 +298,52 @@ count (`WGPU.gradeCam`).
 
 Known: witness 12g needs ≥ 0.3% of tile E's pixels to change; with Count 5 (five stones) at dolly 8.6 m it reads 0.29% and
 is FAR, with 12 stones 1.0%. The threshold is unchanged (loosening it is the owner's call).
+
+### The library (84 authored scenes) and G7–G9, the big node graphs (2026-12-05)
+
+**Library.** The scene menu now holds 84 authored X3D scenes beside the Blender showcases: the Polys Director bridge suite
+(55) and its Large scenes (29), see `library/README.md`. Picking one makes Blender import the file with x3d-blender-io and
+export it again; the engines draw that re-export (or, by a switch on tile A, the authored file). Witnesses on library
+scenes: 1 (Blender's render vs X_ITE), 6 (Rust reader), and **17 · Library round trip** (logged): both documents read
+by x3d-view plus a tag census, listing what Blender kept and lost. The header **library** button sweeps all 84 into a
+catalogue (one row per scene; `cache/library-latest.json`).
+First example, Gear Cathedral: shapes 501→501, triangles 17,892→17,892, ROUTEs 66→66, all 23 OrientationInterpolators
+and 10 PositionInterpolators kept, three TimeSensors merged into one.
+Referee fixes found on the way, each measured:
+- the honesty probe drew classic `Material` lit and in LINEAR colour space. It now draws it unlit, and the colour space
+  follows the document (X_ITE's own rule: linear only with PhysicalMaterial). Measured on Gear Cathedral: Blender equals
+  X_ITE with one sRGB transfer removed, to 2.0/255 mean over 1,106 pixels; after the fix p95 1.0/255, witness 1 AGREE;
+- witness 6 no longer compares triangle totals when the document has primitives (Box, Cylinder…): each reader
+  tessellates them its own way. Shapes, lights and viewpoints are still compared; the total is reported;
+- control 1c recolours the most common classic-Material colour when there is no PhysicalMaterial (it changed nothing);
+- Blender's shot cache is keyed on the scene builders too.
+
+**G7–G9** are the wild graphs from the Blender tour (`work/blender-tour/wild.py`), ported as live showcases with their
+time inputs turned into sliders (and agent inputs): **G7 Game of Life** on a 64×64 torus (Simulation Zone, Sample Index
+over 8 wrapped neighbours, B3/S23; the X3D is the seeded starting board), **G8 Julia-set landscape** (Repeat Zone,
+z ← z² + c up to 40 times on up to 90,000 vertices, escape count as height and vertex colour), **G9 procedural city**
+(grid → lots → towers on a noise skyline). Live results: G7 5/5 (1,454 instances in all four engines), G8 5/5
+(79,202/79,202 triangles), G9 4/4. `x3dwrite._sim_object` is now G4's alone (G7 also has a Simulation Zone). The shot's
+vertex-colour scenes are listed in `scenes.VERTEX_COLOUR` (G2, G8), so a new one needs no Blender restart.
+Not done: baked presets for G7–G9, so in simulated mode (Blender down) they can't be shown.
+
+## Tile F as a USD stage, the physics bridge, and two outside bridges (2026-12-05)
+
+- **Tile F** now shows the scene as a composed OpenUSD stage, read with pxr (`tools/usd_stage.py`). Three tabs: the
+  layer stack with a prim tree and an inspector (applied schemas, which layers hold opinions, time samples per
+  property); an X3D ⇄ USD concept map with this scene's counts on both sides; and the text of any layer. `expand`
+  grows the tile over the page (Esc closes).
+- **RigidBodyPhysics**: x3d.nVidia refused G6 outright ("node RigidBodyCollection not handled"). The hub now takes the
+  collection out before translating and writes it back as UsdPhysics in its own layer: RigidBodyAPI and MassAPI on the
+  prim each body's ROUTE moves, CollisionAPI on the meshes, and one physics Material. **Witness 18** reads it back
+  against the X3D: G6 AGREE 14/14, 0 errors from OpenUSD 0.26.8's 28 validators on the composed stage. **Control
+  18c** swaps two stones' masses and is caught (the validators still report 0 errors, which is why 18 exists).
+- **Tile H's physics card** compares Blender (Bullet), X3D and UsdPhysics row by row. It also shows live energy,
+  momentum and rest counts, measured from the baked keys as the replay plays. Findings: friction 0.55 and bounce 0.3
+  per body arrive as 0.3025 and 0.09 per contact pair (Bullet multiplies the two bodies' values). Damping and solver
+  iterations have no core UsdPhysics attribute. The G6 ramp's collider is exported with 0 triangles.
+- **Library leak fixed**: the X3D importer keeps nodes Blender cannot build (ParticleSystem, Sound…) as `x3d_*` scene
+  properties, and the exporter writes them back. Library imports left them on the scene, so later exports carried them
+  (G6 came out with 4 ParticleSystems). `scenes.build()` now clears them, so sweeps before this fix overcount ROUTEs.
+- **Bridges** (`bridges/`, prototypes, not run): Unreal (editor Python, a Remote Control pusher, and a C++ editor plugin)
+  and X3D-Edit (Kotlin on X3DJSAIL). Both read `GET /api/bridge/manifest`.

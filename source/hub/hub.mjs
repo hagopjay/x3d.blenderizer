@@ -21,8 +21,13 @@ const sha = (s) => createHash('sha256').update(s).digest('hex');
 const CACHE = join(ROOT, 'cache'); mkdirSync(CACHE, { recursive: true });
 export const DEFAULT_CAM = { target: [0, 0.55, 0], yaw: 0.6, pitch: 0.62, dist: 6.4, fov: 0.7854 };
 // G5's captures are whole small worlds (a garden, a lawn): framed the way the Dec 2 x3d.wgpu orbit framed them
-const SCENE_CAM = { G5: { target: [0, 0.4, 0], yaw: 0.8, pitch: 0.3, dist: 5.6, fov: 0.8 }, G6: { target: [1.2, 0.7, 0], yaw: 0.35, pitch: 0.42, dist: 8.6, fov: 0.7854 } };
-export const camFor = (sid) => ({ ...DEFAULT_CAM, ...(SCENE_CAM[sid] || {}) });
+const SCENE_CAM = { G5: { target: [0, 0.4, 0], yaw: 0.8, pitch: 0.3, dist: 5.6, fov: 0.8 }, G6: { target: [1.2, 0.7, 0], yaw: 0.35, pitch: 0.42, dist: 8.6, fov: 0.7854 },
+  G7: { target: [0, 0, 0], yaw: 0.5, pitch: 0.8, dist: 7.6, fov: 0.7854 }, G8: { target: [0, 0.35, 0], yaw: 0.6, pitch: 0.62, dist: 9.4, fov: 0.7854 }, G9: { target: [0, 1.4, 0], yaw: 0.7, pitch: 0.48, dist: 21, fov: 0.7854 } };
+// the library: authored X3D scenes (library/index.json, built by tools/library-index.mjs) that Blender imports and re-exports
+const LIBRARY = (() => { try { return JSON.parse(readFileSync(join(ROOT, 'library', 'index.json'), 'utf8')); } catch (e) { return { sets: {}, scenes: [] }; } })();
+const LIB = new Map(LIBRARY.scenes.map((q) => [q.id, q]));
+const libDoc = (id) => readFileSync(join(ROOT, 'library', LIB.get(id).set, LIB.get(id).name + '.x3d'), 'utf8');
+export const camFor = (sid) => ({ ...DEFAULT_CAM, ...(SCENE_CAM[sid] || (LIB.get(sid) || {}).cam || {}) });
 
 // ---------- libraries the page loads from this origin (built once, cached by content) ----------
 const LOOM = join(WORK, 'polys-demo', 'loomx');
@@ -110,7 +115,7 @@ function baked(sid, name) {
   return { ...JSON.parse(readFileSync(f, 'utf8')), baked: true };
 }
 let simParams = null;  // simulated mode: the preset in effect
-const SCENES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6'];
+const SCENES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9'];
 const X3D_VIEW = join(WORK, 'wgpu-nbody', 'target', 'debug', 'x3d-view');   // x3d.wgpu's own loader (x3d-scene, Rust), built from this checkout
 /** x3d.wgpu's Rust loader on a document: its one-line summary as numbers, plus what it says it skipped. Cached by the document's hash. */
 function rustCensus(x3d) {
@@ -141,12 +146,46 @@ function stageTree(text) {
   return { prims: nodes.length, types, timeSampled: (text.match(/\.timeSamples\s*=/g) || []).length, instanceable: (text.match(/instanceable\s*=\s*true/g) || []).length,
     references: (text.match(/prepend references|references\s*=/g) || []).length, top: nodes.filter((n) => n.depth <= 2).slice(0, 60), upAxis: (text.match(/upAxis\s*=\s*"(\w)"/) || [])[1], metersPerUnit: +((text.match(/metersPerUnit\s*=\s*([\d.]+)/) || [])[1] || 0) };
 }
+/** The bridge sources in bridges/<name>/, for tile H: file, bytes, sha (they are shown, never run by the hub). */
+function bridgeFiles(name) {
+  const root = join(ROOT, 'bridges', name), out = [];
+  const walk = (d) => { for (const n of readdirSync(d, { withFileTypes: true })) { const f = join(d, n.name); if (n.isDirectory()) walk(f); else if (!/README\.txt$/.test(n.name)) { const b = readFileSync(f); out.push({ name: f.slice(root.length + 1), bytes: b.length, lines: b.toString().split('\n').length, sha: sha(b).slice(0, 12) }); } } };
+  if (existsSync(root)) walk(root);
+  return out;
+}
+// ---------- bridge manifest: what an outside tool (bridges/unreal, bridges/x3d-edit) pulls, local only, read only ----------
+let bridgeScene = null;
+function bridgeManifest() {
+  if (!bridgeScene) return { ok: false, error: 'no scene yet: open the page once so it grades a scene' };
+  const key = sha(bridgeScene.x3d), dir = join(CACHE, 'usd'), files = [{ role: 'x3d', name: 'scene.x3d', url: '/api/bridge/scene.x3d', sha256: key }];
+  const base = bridgeScene.sha && usdaBySha.get(bridgeScene.sha);
+  if (base) files.push({ role: 'usd-base', name: bridgeScene.sha + '.usda', url: '/api/usda/' + bridgeScene.sha, note: "x3d.nVidia's translation" });
+  for (const [role, n] of [['usd-physics', key + '.physics.usda'], ['usd-stage', key + '.stage.usda']]) if (existsSync(join(dir, n))) files.push({ role, name: n, url: '/api/usdlayer/' + n });
+  const stageJson = join(dir, key + '.stage.json'), st = existsSync(stageJson) ? JSON.parse(readFileSync(stageJson, 'utf8')) : null;
+  return { ok: true, schema: 'blenderizer.bridge-manifest/1', hub: `http://127.0.0.1:${PORT}`, scene: bridgeScene.scene, mode: state.mode, at: bridgeScene.at, files,
+    open: files.find((f) => f.role === 'usd-stage') ? 'usd-stage' : 'usd-base', camera: camFor(bridgeScene.scene),
+    physics: st && st.physics ? { bodies: st.physics.x3d.bodies.map((b) => ({ name: b.name, fixed: b.fixed, mass: b.mass, prim: (st.physics.written[b.name] || {}).prim })), gravity: st.physics.x3d.gravity, contact: st.physics.x3d.contact } : null,
+    layers: st ? st.layers : null, note: 'Keep the files side by side under these names: the stage layer names its sublayers by relative path.' };
+}
 async function usdOp(req) {
   if (req.op === 'usd') {
     const r = await toUsd({ ...USDCFG, xml: req.x3d });
     if (!r.ok) return { ok: true, usdOk: false, refused: r.refused, notes: r.notes, translator: r.translator };
     usdaBySha.set(r.sha, r.usdaPath);
     return { ok: true, usdOk: true, sha: r.sha, bytes: Buffer.byteLength(r.usda), head: r.usda.split('\n').slice(0, 120).join('\n'), tree: stageTree(r.usda), report: { ...r.report, lost: r.report.lost }, notes: r.notes, translator: r.translator, cache: r.cache };
+  }
+  if (req.op === 'usdstage') {   // tile F's composed stage (tools/usd_stage.py): layer stack, prims, schemas, physics layer
+    const base = usdaBySha.get(req.sha); if (!base) throw new Error('unknown usda ' + req.sha);
+    if (typeof req.x3d !== 'string') throw new Error('x3d text required');
+    const ok0 = sha(req.x3d), dir = join(CACHE, 'usd'), orig = join(dir, ok0 + '.orig.x3d'); if (!existsSync(orig)) writeFileSync(orig, req.x3d);
+    const f = join(dir, ok0 + (req.corrupt ? '.corrupt' : '') + '.stage.json');
+    if (existsSync(f)) return { ...JSON.parse(readFileSync(f, 'utf8')), key: ok0, cache: 'hit' };
+    const args = [join(ROOT, 'tools', 'usd_stage.py'), base, orig, dir, ok0, ...(req.corrupt ? ['--corrupt'] : [])];
+    return new Promise((ok) => execFile(USDCFG.python, args, { env: { ...process.env, PYTHONPATH: USDCFG.pxr }, timeout: 120000, maxBuffer: 64e6 }, (err, out, errout) => {
+      const line = String(out).trim().split('\n').pop();
+      try { const r = { ok: true, ...JSON.parse(line), corrupt: !!req.corrupt }; writeFileSync(f, JSON.stringify(r)); ok({ ...r, key: ok0, cache: 'miss' }); }
+      catch { ok({ ok: false, error: (String(errout) || String(err)).trim().split('\n').slice(-3).join(' ') }); }   // failures are not cached
+    }));
   }
   if (req.op === 'usdvalidate') {   // witness 10: OpenUSD's own validators; the control strips the stage metadata
     let path = usdaBySha.get(req.sha); if (!path) throw new Error('unknown usda ' + req.sha);
@@ -173,16 +212,28 @@ async function usdOp(req) {
     return { ok: true, receipt: f, date: d.date, tally, cases: d.cases.length, lost: d.cases.filter((c) => c.status !== 'pass').map((c) => c.name || c.id) };
   }
   if (req.op === 'packages') {   // what each endpoint would receive for this scene: files, bytes, sha256 (no network, nothing sent)
+    if (typeof req.x3d === 'string') bridgeScene = { scene: state.scene, x3d: req.x3d, sha: req.sha || null, at: new Date().toISOString() };   // what /api/bridge/* serves
     const usda = usdaBySha.get(req.sha), files = (list) => list.filter(Boolean).map(([n, b]) => ({ name: n, bytes: b.length, sha: sha(b).slice(0, 12) }));
     const u = usda ? readFileSync(usda) : null, x = Buffer.from(req.x3d || ''), rep = usda ? readFileSync(usda.replace(/\.usda$/, '.report.json')) : null;
     const P = (name, mode, list, note) => { const f = files(list); return { name, mode, files: f, hash: sha(f.map((q) => q.sha).join()).slice(0, 12), note }; };
     return { ok: true, packages: [
       P('Omniverse · OmniGraph', 'file hand-off', [u && ['scene.usda', u], rep && ['usd-report.json', rep]], 'cloud RTX needs a spend yes (M5)'),
       P('Isaac Sim', 'file hand-off', [u && ['scene.usda', u]], 'PhysX schemas come with physics scenes (M5)'),
-      P('Unreal 5.6', 'spec', [u && ['scene.usda', u]], 'USD Stage Actor + Remote Control 30010/30020 (SPEC §7.4)'),
+      { ...P('Unreal 5.6', 'bridge prototype, not run', [u && ['scene.usda', u]], 'pulls /api/bridge/manifest; nothing is pushed to Unreal unless you run remote_push.py'),
+        bridge: bridgeFiles('unreal'), steps: [
+          'manifest → the X3D, x3d.nVidia\'s layer, the UsdPhysics layer and the stage file, saved side by side in Saved/Blenderizer/<scene>/',
+          'one UsdStageActor, root layer = the composed stage: Xforms, meshes, UsdPreviewSurface looks, lights, keyframes as time samples',
+          'physics: each X3D RigidBody → the component generated for its prim; Chaos on, mass from the X3D; fixed bodies collide only',
+          'drive: remote_push.py asks a running editor to load it over Remote Control (PUT 127.0.0.1:30010, ExecutePythonCommand)',
+          'next: friction and restitution onto a UPhysicalMaterial; Sequencer track for the stage time; Remote Control preset for the agent\'s parameters'] },
       P('Unity 6000.2', 'spec', [], 'glTF-first via glTFast; package assembled in M4'),
       P('Cosmos', 'live with key', [], 'critique of x3d.wgpu frames every 3rd agent tick by Nemotron 3.5 Super VL, standing in: cosmos-reason2-8b answers 404 for this key; Transfer not hosted (M0)'),
-      P('X3D-Edit', 'spec', [['scene.x3d', x]], 'X3DJSAIL -validate -Schematron (SPEC §8)'),
+      { ...P('X3D-Edit', 'bridge prototype, not run', [['scene.x3d', x]], 'X3DJSAIL is the library inside X3D-Edit; the bridge needs its jar in libs/ (not downloaded)'),
+        bridge: bridgeFiles('x3d-edit'), steps: [
+          'pull: the scene into an X3D-Edit workspace folder as <scene>.x3d (plus a .hub.x3d copy and the USD layers for reference)',
+          'check: X3DJSAIL loads it and runs validate(); lists the RigidBodyPhysics it finds; writes the scene as X3DJSAIL Java source',
+          'watch: on every save in X3D-Edit, reports what changed against the hub\'s version, DEF by DEF and field by field',
+          'next: return those edits to the hub (op x3d-edit-return) and on to Blender, the way the agent\'s patches go; Schematron via X3DJSAIL\'s CommandLine'] },
     ] };
   }
 }
@@ -195,9 +246,18 @@ async function op0(req) {
   req.drop = Number.isInteger(req.drop) && req.drop >= 0 && req.drop <= 10 ? req.drop : 0;   // only the failing control uses it: a small count
   if (req.override != null && (typeof req.override !== 'object' || Array.isArray(req.override))) throw new Error('override must be an object');
   const sh = typeof req.scale_heights === 'number' && req.scale_heights > 0.5 && req.scale_heights < 2 ? req.scale_heights : null;
-  if (['usd', 'roundtrip', 'conformance', 'packages', 'usdvalidate'].includes(req.op)) return usdOp(req);
+  if (['usd', 'usdstage', 'roundtrip', 'conformance', 'packages', 'usdvalidate'].includes(req.op)) return usdOp(req);
   if (/^agent-|^tripwire$|^x3dom-census$|^tour-|^replay-/.test(req.op)) return agentOp(req);
   if (req.op === 'rust') { if (typeof req.x3d !== 'string' || req.x3d.length > 64e6) throw new Error('x3d text required'); return rustCensus(req.x3d); }
+  if (req.op === 'library') return { sets: LIBRARY.sets, built: LIBRARY.built, scenes: LIBRARY.scenes };
+  if (req.op === 'lib-source') { if (!LIB.has(req.id)) throw new Error('not in the library: ' + req.id); return { id: req.id, x3d: libDoc(req.id) }; }
+  if (req.op === 'build' && LIB.has(req.scene)) {
+    // a library scene: live, Blender imports the file (x3d-blender-io's importer) and every later op goes to it as usual;
+    // simulated, the authored file stands in, labelled as such (no Blender render, no round trip)
+    state.scene = req.scene; simParams = null; agentPatch = null; state.params = [];
+    let imported = null; if (state.mode === 'live') imported = await call({ op: 'build', scene: req.scene }, 120000);
+    emit('status', status()); return { scene: state.scene, params: [], imported, simulated: state.mode !== 'live' };
+  }
   if (req.op === 'build') {
     if (!SCENES.includes(req.scene)) throw new Error('unknown scene ' + req.scene);
     state.scene = req.scene; simParams = null; agentPatch = null;
@@ -206,10 +266,16 @@ async function op0(req) {
     emit('status', status()); return { scene: state.scene, params: state.params, simulated: state.mode !== 'live' };
   }
   const sid = state.scene;
+  if (LIB.has(sid) && state.mode !== 'live') {   // simulated library scene: the authored file, nothing from Blender
+    if (req.op === 'params') return { params: [], simulated: true };
+    if (req.op === 'graph') return { nodes: [], links: [], simulated: true };
+    if (req.op === 'x3d') return { x3d: libDoc(sid), census: { instances: 0, shapes: (libDoc(sid).match(/<Shape\b/g) || []).length, library: sid, authored: true }, simulated: true };
+    throw new Error('simulated mode: ' + req.op + ' needs Blender for a library scene');
+  }
   if (state.mode === 'live') {
     if (req.op === 'set') { const r = await call(req); state.params = (await call({ op: 'params' })).params; emit('status', status()); return r; }
     if (req.op === 'x3d') { const k = sha('x3d|' + writerKey() + '|' + sid + '|' + pkey(state.params) + '|' + req.drop + '|' + JSON.stringify(req.override || null) + '|' + sh); return cached(k, () => call({ op: 'x3d', cam: camFor(sid), drop: req.drop, override: req.override, scale_heights: sh }, 120000)); }
-    if (req.op === 'shot') { const cam = req.cam || camFor(sid); const k = sha('shot|' + sid + '|' + pkey(state.params) + '|' + camKey(cam) + '|' + (req.w || 256)); return cached(k, () => call({ op: 'shot', cam, w: req.w || 256, h: req.h || 256 }, 60000)); }
+    if (req.op === 'shot') { const cam = req.cam || camFor(sid); const k = sha('shot|' + writerKey() + '|' + sid + '|' + pkey(state.params) + '|' + camKey(cam) + '|' + (req.w || 256)); return cached(k, () => call({ op: 'shot', cam, w: req.w || 256, h: req.h || 256 }, 60000)); }
     if (req.op === 'graph' || req.op === 'params') return call(req);
     if (req.op === 'reload' || req.op === 'play') return call(req);   // the addon re-imports scenes.py and x3dwrite.py
     throw new Error('unknown op ' + req.op);
@@ -293,6 +359,7 @@ const agent = makeAgent({
 async function agentOp(req) {
   const curParams = () => (state.mode === 'live' ? state.params : (simParams || baked(state.scene, 'presets').presets[0]).params);
   if (req.op === 'agent-info') return agent.info(state.scene, curParams());
+  if (req.op === 'agent-tick' && LIB.has(state.scene)) return { tick: { skipped: 'library scene: no geometry-node inputs to tune', when: Date.now(), scene: state.scene } };
   if (req.op === 'agent-tick') { const r = await agent.tick({ escalate: !!req.escalate }); emit('agent', r); return { tick: r }; }
   if (req.op === 'agent-validate') { const params = state.mode === 'live' ? state.params : (simParams || baked(state.scene, 'presets').presets[0]).params; return { result: agent.validate(String(req.text || '').slice(0, 20000), params, { cooling: agent.steer(state.scene, params).cooling }) }; }
   if (req.op === 'agent-critique') { const r = await agent.critique(req); emit('agent', r); return { critique: r }; }
@@ -300,7 +367,8 @@ async function agentOp(req) {
   if (req.op === 'tripwire') return tripwire();
   if (req.op === 'x3dom-census') return x3domCensus(req);
   if (req.op === 'tour-save') {   // the page's scene x witness matrix; kept as latest and as a dated copy
-    const t = req.tour; if (!t || !Array.isArray(t.scenes) || t.scenes.length > SCENES.length) throw new Error('tour');
+    const t = req.tour, lib = t && t.kind === 'library'; if (!t || !Array.isArray(t.scenes) || t.scenes.length > (lib ? LIB.size : SCENES.length)) throw new Error('tour');
+    if (lib) { const txt = JSON.stringify(t); if (txt.length > 8e6) throw new Error('sweep too large'); writeFileSync(join(CACHE, 'library-latest.json'), txt); mkdirSync(join(CACHE, 'tours'), { recursive: true }); writeFileSync(join(CACHE, 'tours', `library-${new Date(t.started).toISOString().replace(/[:.]/g, '-')}.json`), txt); return { saved: 'cache/library-latest.json' }; }
     const txt = JSON.stringify(t); if (txt.length > 2e6) throw new Error('tour too large');
     mkdirSync(join(CACHE, 'tours'), { recursive: true }); writeFileSync(join(CACHE, 'tour-latest.json'), txt); const rd = join(CACHE, 'replay', String(Math.floor(t.started))); if (existsSync(rd)) writeFileSync(join(rd, 'tour.json'), txt);
     writeFileSync(join(CACHE, 'tours', `tour-${new Date(t.started).toISOString().replace(/[:.]/g, '-')}.json`), txt); return { saved: 'cache/tour-latest.json' };
@@ -310,6 +378,7 @@ async function agentOp(req) {
     const dir = join(CACHE, 'replay', String(Math.floor(req.stamp))); mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, req.scene + '.x3d'), req.x3d); writeFileSync(join(dir, req.scene + '-shot.png'), Buffer.from(req.shot, 'base64')); return { saved: dir.slice(ROOT.length + 1) };
   }
+  if (req.op === 'tour-latest' && req.kind === 'library') { try { return { tour: JSON.parse(readFileSync(join(CACHE, 'library-latest.json'), 'utf8')) }; } catch { return { tour: null }; } }
   if (req.op === 'tour-latest') { try { return { tour: JSON.parse(readFileSync(join(CACHE, 'tour-latest.json'), 'utf8')) }; } catch { return { tour: null }; } }
   throw new Error('unknown op ' + req.op);
 }
@@ -354,6 +423,9 @@ function serve() {
         clients.add(r); r.write(`event: status\ndata: ${JSON.stringify(status())}\n\n`); q.on('close', () => clients.delete(r)); return;
       }
       if (p === '/api/status') return send(200, { ...status(), cam: camFor(state.scene) });
+      if (p === '/api/bridge/manifest') return send(200, bridgeManifest());
+      if (p === '/api/bridge/scene.x3d') { if (!bridgeScene) return send(404, 'no scene yet', 'text/plain'); r.writeHead(200, { 'content-type': 'model/x3d+xml; charset=utf-8' }); return r.end(bridgeScene.x3d); }
+      if (p.startsWith('/api/usdlayer/')) { const n = p.slice(14); if (!/^[0-9a-f]{64}(\.corrupt)?\.(stage|physics)\.usda$/.test(n) || !existsSync(join(CACHE, 'usd', n))) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return r.end(readFileSync(join(CACHE, 'usd', n))); }
       if (p.startsWith('/api/usda/')) { const f = usdaBySha.get(p.slice(10)); if (!f) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'inline; filename="scene.usda"' }); return r.end(readFileSync(f)); }
       if (p === '/api/cmd' && q.method === 'POST') {
         let body = ''; for await (const c of q) body += c;

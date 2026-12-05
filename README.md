@@ -33,11 +33,20 @@ Engines graded in the recording: X_ITE, the x3d.threejs bridge, Babylon (through
 ## The source
 
 `source/` holds the live system as of 2026-12-05, as one snapshot: the hub (`source/hub`, Node), the Blender link add-on
-(`source/addon`), the live page with its four engines, referee, agent tile and look panels (`source/page`), the six scenes'
+(`source/addon`), the live page with its four engines, referee, agent tile and look panels (`source/page`), the scenes'
 bakes (`source/scenes`) and the replay builder (`source/tools`). Start with `source/README.md` (how to run it) and
 `source/SPEC.md`. It needs a local Blender 5.3 with X3D Blender I/O, and sibling checkouts named in `source/hub/hub.mjs`
 (x3d.loom for the three.js bridge, an x3d.wgpu web build). The NVIDIA key is never in the repository: the hub reads it from a
 gitignored `config.local.json` (see `config.local.example.json`); without one the agent runs scripted.
+
+Since the first snapshot (same day, later):
+
+- **Tile F as an OpenUSD stage.** The scene is shown as a stage composed and read with pxr (`source/tools/usd_stage.py`): the layer stack, a prim tree with applied schemas and where each opinion comes from, an X3D ⇄ USD concept map with the scene's counts on both sides, and each layer's text.
+- **RigidBodyPhysics → UsdPhysics.** x3d.nVidia refuses a scene with a RigidBodyCollection, so the hub writes the physics back as its own USD layer. Witness 18 reads it back against the X3D; control 18c swaps two masses and must be caught. Tile H compares Blender (Bullet), X3D and UsdPhysics row by row, with live energy figures measured from the baked keys.
+- **Library.** 84 authored scenes (`source/library`), from the public [x3d.director](https://github.com/hagsmac/x3d.director) suite and Large set, can be routed through Blender. Plus three node-graph showcases, G7–G9.
+- **Bridges** (`source/bridges`). These are prototypes that have not been run: Unreal (editor Python, a Remote Control pusher, a C++ editor plugin) and X3D-Edit (Kotlin on X3DJSAIL). Both read the hub's `/api/bridge/manifest`.
+
+The recorded tour above predates these and does not include them.
 
 ## What is not here
 

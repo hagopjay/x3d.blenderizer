@@ -92,7 +92,8 @@ def export(cam, drop_instances=0, color_override=None, triangulate=False, scale_
 
 
 def _sim_object():
-    return next((o for o in bpy.context.scene.objects if o.type == "MESH" and any(
+    # G4's drape only: G7 (Life) also has a Simulation Zone, but it makes instances, not a fixed mesh to sample
+    return next((o for o in bpy.context.scene.objects if o.type == "MESH" and o.name.startswith("G4_") and any(
         m.type == "NODES" and m.node_group and any(n.bl_idname == "GeometryNodeSimulationInput" for n in m.node_group.nodes)
         for m in o.modifiers)), None)
 
@@ -277,6 +278,16 @@ def _bake_rigid(doc, rocks):
             t, q, _ = (C @ o.matrix_world @ local).decompose()
             ax, an = q.to_axis_angle()
             boxes[o.name] = {"size": list(size), "position": [t.x, t.y, t.z], "orientation": [ax.x, ax.y, ax.z, an]}
-    return doc, {"boxes": boxes, "kind": "link-baked rigid bodies (Bullet in Blender; Position/OrientationInterpolator per stone)",
+    # what Bullet was told, for tile H's physics bridge (Blender | X3D RigidBodyPhysics | UsdPhysics side by side)
+    w = sc.rigidbody_world
+    world = {"engine": "Bullet (Blender %s)" % bpy.app.version_string, "gravity": list(sc.gravity), "use_gravity": sc.use_gravity,
+             "substeps": w.substeps_per_frame, "iterations": w.solver_iterations, "time_scale": w.time_scale,
+             "fps": sc.render.fps, "frames": [sc.frame_start, sc.frame_end], "step": RIGID_STEP}
+    bodies = {}
+    for o in sorted((o for o in sc.objects if o.rigid_body), key=lambda o: o.name):
+        b = o.rigid_body
+        bodies[o.name] = {"type": b.type, "mass": b.mass, "friction": b.friction, "restitution": b.restitution, "shape": b.collision_shape,
+                          "margin": b.collision_margin, "linear_damping": b.linear_damping, "angular_damping": b.angular_damping}
+    return doc, {"boxes": boxes, "world": world, "bodies": bodies, "kind": "link-baked rigid bodies (Bullet in Blender; Position/OrientationInterpolator per stone)",
                  "object": "G6", "rocks": [o.name for o in rocks], "keys": len(frames), "cycle": span,
                  "mid_fraction": (frames[len(frames) // 2] - frames[0]) / (frames[-1] - frames[0]), "mid_pos": mid, "mid_quat": mid_q, "end_pos": end}

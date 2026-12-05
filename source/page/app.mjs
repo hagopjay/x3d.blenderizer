@@ -7,6 +7,8 @@ import * as M4 from './m4.mjs';
 import * as MORPH from './morph.mjs';
 import * as TOUR from './tour.mjs';
 import { LOOK } from './look.mjs';
+import { renderUsd } from './usdpanel.mjs';
+import { physicsCard } from './physics.mjs';
 import { viewOnly, pngPixels, probePixels as probeOn, compare, grade, colourSwap } from './honesty.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -50,7 +52,11 @@ const xiteBrowser = (el) => X3D.getBrowser(el);
 const XITE = {
   name: 'X_ITE', tile: 'tB', foot: 'fB',
   async init() { this.b = xiteBrowser($('xite')); this.b.setBrowserOption('Antialiased', true); orbitOn($('xite')); },
-  async load(xml) { const s = await this.b.createX3DFromString(viewOnly(xml)); await this.b.replaceWorld(s); this.vp = s.getNamedNode('VP'); this.scene = s; this.cv = -1; },
+  async load(xml) {
+    const s = await this.b.createX3DFromString(viewOnly(xml)); await this.b.replaceWorld(s); this.scene = s; this.cv = -1;
+    // Blender's export names the referee camera VP; a document without one (some library re-exports) gets a bound one
+    try { this.vp = s.getNamedNode('VP'); } catch (e) { const v = s.createNode('Viewpoint'); s.rootNodes.push(v); v.set_bind = true; this.vp = v; }
+  },
   cam() {
     if (!this.vp || this.cv === CAM.v) return; this.cv = CAM.v; const e = eye(), o = orient();
     this.vp.position = new X3D.SFVec3f(...e); this.vp.orientation = new X3D.SFRotation(...o.axisAngle); this.vp.centerOfRotation = new X3D.SFVec3f(...CAM.target); this.vp.fieldOfView = CAM.fov;
@@ -194,17 +200,26 @@ async function loadAll(xml) {
   if (WGPU.v) { t = performance.now(); await WGPU.load(xml); times.wgpu = performance.now() - t; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }
   CAM.v++; return { times, glbBytes: glb.byteLength, sun: !!sun };
 }
+const isLib = (sid = S.status && S.status.scene) => typeof sid === 'string' && sid.startsWith('L:');
 export async function refresh() {
-  const r = await exportDoc(); S.doc = r.x3d; S.census = r.census;
-  const lt = await loadAll(r.x3d);
+  const r = await exportDoc(); S.doc = r.x3d; S.census = r.census; S.orig = null;
+  if (isLib()) { S.orig = (await api({ op: 'lib-source', id: S.status.scene })).x3d; S.census.library = S.status.scene; libCard(); }
+  else $('lib-card').hidden = true;
+  // a library scene's engines draw Blender's re-export (the round trip) unless the viewer picks the authored file
+  const drawn = isLib() && S.libSource === 'authored' ? S.orig : r.x3d;
+  const lt = await loadAll(drawn);
   $('fB').textContent = `loaded ${lt.times.xite.toFixed(0)} ms`; $('fD').textContent = `loaded ${lt.times.three.toFixed(0)} ms · glTF ${(lt.glbBytes / 1024).toFixed(0)} KiB in ${lt.times.gltf.toFixed(0)} ms`;
   $('fC').textContent = `loaded ${lt.times.bab.toFixed(0)} ms`; if (WGPU.v) $('fE').textContent = `loaded ${(lt.times.wgpu || 0).toFixed(0)} ms`;
-  const shot = await api({ op: 'shot' }); $('shot').src = 'data:image/png;base64,' + shot.png; S.shot = shot.png;
+  if (isLib() && S.status.mode !== 'live') { S.shot = null; $('shot').removeAttribute('src'); }
+  else { const shot = await api({ op: 'shot' }); $('shot').src = 'data:image/png;base64,' + shot.png; S.shot = shot.png; }
   await Referee.witnesses();
-  await usdLane();
+  if (!(S.touring && isLib())) await usdLane();   // a library sweep skips the USD lane (84 translations); picking a scene runs it
 }
 
 // ---------- USD lane (tile F) and the endpoint dock (tile H) ----------
+// tiles F and H can grow over the page to read them properly (Esc or the button puts them back)
+for (const b of document.querySelectorAll('[data-grow]')) b.onclick = () => { const t = $(b.dataset.grow), on = t.classList.toggle('big'); b.textContent = on ? 'close' : 'expand'; };
+addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; for (const t of document.querySelectorAll('.tile.big')) { t.classList.remove('big'); t.querySelector('[data-grow]').textContent = 'expand'; } });
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 async function usdLane() {
   $('usd-meta').textContent = 'translating…';
@@ -217,11 +232,16 @@ async function usdLane() {
   const lost = (r.lost || []).length;
   $('usd-sum').innerHTML = `<b>x3d.nVidia</b> wrote ${esc(Object.entries(t.types).map(([k, v]) => `${v} ${k}`).join(', '))}; time-sampled attributes <b>${t.timeSampled}</b>, instanceable prims <b>${t.instanceable}</b>; report: animated ${typeof r.animated === 'object' && r.animated ? Object.keys(r.animated).length : (r.animated || 0)}, lights ${r.lights}, materials ${r.materials}, <span class="lost">lost ${lost}${lost ? ': ' + esc(r.lost.slice(0, 3).map((x) => (typeof x === 'string' ? x : x.what || x.route || JSON.stringify(x))).join('; ')) : ''}</span>.
     Before translating, the hub ${esc(changed)}. Conformance pack: <b>${conf.tally.pass}/${conf.cases}</b> pass (${esc(conf.receipt)}). <a href="/api/usda/${u.sha}" target="_blank">open .usda</a>`;
-  $('usd-tree').textContent = t.top.map((p) => '  '.repeat(p.depth) + `${p.kind} ${p.type} "${p.name}"`).join('\n');
-  $('usd-text').textContent = u.head + '\n…';
   $('tF').querySelector('.dot').className = 'dot ' + (lost ? 'near' : 'ok');
+  // the composed stage, read with pxr: x3d.nVidia's layer, plus a UsdPhysics layer when the X3D has RigidBodyPhysics
+  S.stage = null; $('usd-body').textContent = 'composing the stage with pxr…';
+  try { S.stage = await api({ op: 'usdstage', sha: u.sha, x3d: S.doc }); S.usdUi = S.usdUi || {}; S.usdUi.sha = u.sha; S.usdUi.x3d = S.doc; S.usdUi.usd = u; renderUsd($('usd'), S.stage, S.usdUi); }
+  catch (e) { $('usd-body').textContent = 'stage: ' + e.message; }
+  if (S.stage && S.stage.physics) $('usd-meta').textContent += ` · +UsdPhysics layer (${S.stage.physics.x3d.bodies.length} bodies)`;
+  if (n.physics) $('usd-sum').append(` X3D RigidBodyPhysics (${n.bodies} bodies) was taken out before translating, because x3d.nVidia refuses the whole scene on it, and written back as UsdPhysics in its own layer.`);
   await Referee.usdRoundTrip(false);
   await Referee.usdValidate(false);
+  await Referee.physicsBridge(false);
   await dock();
 }
 async function dock() {
@@ -229,9 +249,14 @@ async function dock() {
   for (const k of p.packages) {
     const c = document.createElement('div'); c.className = 'card'; const b = document.createElement('b'); b.textContent = k.name; const m = document.createElement('span'); m.className = 'm ' + (/live/.test(k.mode) ? 'live' : /file/.test(k.mode) ? 'file' : ''); m.textContent = k.mode;
     const ul = document.createElement('ul'); for (const f of k.files) { const li = document.createElement('li'); li.textContent = `${f.name} · ${(f.bytes / 1024).toFixed(0)} KiB · ${f.sha}`; ul.append(li); }
-    const sm = document.createElement('small'); sm.textContent = (k.files.length ? `package ${k.hash} · ` : '') + k.note; c.append(b, m, ul, sm); box.append(c);
+    const sm = document.createElement('small'); sm.textContent = (k.files.length ? `package ${k.hash} · ` : '') + k.note; c.append(b, m, ul, sm);
+    if (k.steps) { c.classList.add('bridge'); const ol = document.createElement('ol'); for (const t of k.steps) { const li = document.createElement('li'); li.textContent = t; ol.append(li); } c.append(ol); }
+    if (k.bridge && k.bridge.length) { const d = document.createElement('details'), su = document.createElement('summary'); su.textContent = `bridge source: ${k.bridge.length} files, ${k.bridge.reduce((a, f) => a + f.lines, 0)} lines (bridges/)`; d.append(su); const ul2 = document.createElement('ul'); for (const f of k.bridge) { const li = document.createElement('li'); li.textContent = `${f.name} · ${f.lines} lines · ${f.sha}`; ul2.append(li); } d.append(ul2); c.append(d); }
+    box.append(c);
   }
   S.packages = p.packages;
+  if (S.physStop) S.physStop();
+  S.physStop = physicsCard(box, { doc: S.doc, census: S.census, st: S.stage, now: () => { const b = S.census && S.census.behaviour; if (!b || !b.rocks) return null; const v = XITE.scene.getNamedNode('TS_G6').fraction_changed; return typeof v === 'number' ? v : null; } });
 }
 
 // ---------- referee ----------
@@ -256,6 +281,10 @@ const Referee = (window.Referee = {
   async grade() {
     this.rows = this.rows.filter((r) => r.control || /^[789]/.test(r.name)); const sim = S.status && S.status.mode === 'simulated', c0 = S.census, sid = S.status.scene;
     if (c0.splats) return this.splats(c0.splats, sid);   // G5: its own witnesses (Blender has no Gaussian renderer to compare)
+    if (c0.library && !S.shot) {   // simulated: the authored file alone; nothing from Blender to grade against
+      this.add({ name: '1 · Blender honesty', pass: true, verdict: 'SKIP', detail: 'Blender is not connected: the engines draw the authored file; no Blender render and no round trip to grade. Not counted.' });
+      await this.rust(S.doc, false); return;
+    }
     const h = await this.honesty(S.doc, S.shot);
     this.add({ name: '1 · Blender honesty', pass: h.verdict !== 'FAR', verdict: h.verdict, detail: `Blender render vs X_ITE of the exported X3D (flat colour${c0.behaviour ? ', first frame' : ''}): mask IoU ${h.iou.toFixed(3)}, p95 |Δ| ${h.p95.toFixed(1)}/255, ${(h.off48 * 100).toFixed(2)}% of pixels off by >48 (mean ${h.meanDelta.toFixed(1)}) over ${h.pixels} px${sim ? ' · SIMULATED (baked)' : ''}` });
     const made = Object.entries(c0.color_attrs || {});
@@ -275,7 +304,24 @@ const Referee = (window.Referee = {
     if (c0.behaviour && c0.behaviour.rocks) await this.rigid(c0.behaviour);
     else if (c0.behaviour) await this.behaviour(S.doc, false);
     await this.rust(S.doc, false);
+    if (c0.library) await this.roundTrip(S.orig, S.doc, c0.library);
     S.results.push({ when: Date.now(), scene: sid, rows: this.rows.filter((r) => !r.control).map((r) => [r.name, r.verdict]) });
+  },
+  // 17 (library scenes): what survives X3D -> Blender (x3d-blender-io importer) -> X3D (its exporter). Both documents go
+  // through the same independent reader (x3d.wgpu's x3d-view) plus a tag census. Logged, not graded: Blender re-meshes
+  // primitives with its own segment counts, so equal triangles is not the claim; the table is the finding.
+  async roundTrip(orig, doc, id) {
+    const [a, b] = await Promise.all([api({ op: 'rust', x3d: orig }), api({ op: 'rust', x3d: doc })]);
+    const tags = (x) => { const m = {}; for (const [, t] of x.matchAll(/<([A-Z][A-Za-z0-9]*(?:Sensor|Interpolator|Trigger|Filter|Sequencer|System|Light|Texture|Viewpoint|Background))\b/g)) m[t] = (m[t] || 0) + 1; return m; };
+    const ta = tags(orig), tb = tags(doc), names = [...new Set([...Object.keys(ta), ...Object.keys(tb)])].sort();
+    const lost = names.filter((t) => (ta[t] || 0) > 0 && !(tb[t] || 0)), kept = names.filter((t) => (ta[t] || 0) > 0 && (tb[t] || 0) > 0);
+    const row = (k) => `${k} ${a.ok ? a[k] : '?'}→${b.ok ? b[k] : '?'}`;
+    // what x3d-view itself skipped (e.g. <Bake>, a Polys Director project extension, with everything inside it)
+    const skip = (r, what) => { const k = r.ok ? [...String(r.text).matchAll(/^\s+(\d+) × (.+)$/gm)].map((m) => `${m[1]} × ${m[2]}`) : []; return k.length ? ` x3d-view skipped in ${what}: ${k.join(', ')}.` : ''; };
+    const routesA = (orig.match(/<ROUTE\b/g) || []).length, routesB = (doc.match(/<ROUTE\b/g) || []).length;
+    const detail = `authored → through Blender, read by x3d-view: ${['shapes', 'triangles', 'lights', 'viewpoints'].map(row).join(', ')}; ROUTEs ${routesA}→${routesB}. Behaviour and scene nodes kept: ${kept.map((t) => `${t} ${ta[t]}→${tb[t]}`).join(', ') || 'none'}; lost: ${lost.map((t) => `${t} ×${ta[t]}`).join(', ') || 'none'}. Engines draw ${S.libSource === 'authored' ? 'the authored file' : "Blender's re-export"}.` + skip(a, 'the authored file') + skip(b, "Blender's re-export");
+    this.add({ name: '17 · Library round trip (logged)', pass: true, verdict: 'LOGGED', detail });
+    S.lastTrip = { id, a, b, routesA, routesB, ta, tb, lost, kept };
   },
   // G5, real captures. x3d.wgpu is the graded engine: it decodes the SPZ itself (Rust), Blender decoded it too (Python,
   // x3dnv.spz); two decoders and two readings of the placement must agree. The other tiles read no SPZ and are labelled.
@@ -447,11 +493,13 @@ const Referee = (window.Referee = {
   async rust(xml, control) {
     const mine = M2.docCensus(xml), r = await api({ op: 'rust', x3d: xml });
     if (control) { const caught = !r.ok || !r.nothingSkipped || r.triangles !== mine.triangles; return this.add({ control: true, name: '6c · malformed coordIndex', pass: caught, verdict: caught ? 'caught' : 'MISSED', detail: (r.ok ? `loader: ${r.triangles} triangles vs document ${mine.triangles}${r.nothingSkipped ? '' : ', reported a loss'}` : 'loader refused: ' + r.text.split('\n')[0]) + ' (must not pass silently)' }); }
-    const keys = ['shapes', 'triangles', 'lights', 'viewpoints'], same = r.ok && keys.every((k) => r[k] === mine[k]);
+    // primitives (Box, Cylinder…) are tessellated by each reader its own way: their triangles are the loader's choice, so
+    // with primitives in the document the triangle total is reported, not compared
+    const np = Object.values(mine.prims || {}).reduce((x, y) => x + y, 0), keys = np ? ['shapes', 'lights', 'viewpoints'] : ['shapes', 'triangles', 'lights', 'viewpoints'], same = r.ok && keys.every((k) => r[k] === mine[k]);
     // a still-image loader skips behaviour by design (reported, not failed); any other skip is a loss and fails
     const skipped = r.ok ? [...String(r.text).matchAll(/^\s+(\d+) × (.+)$/gm)].map((m) => m[2]) : [], lost = skipped.filter((t) => !/Interpolator|ROUTE|TimeSensor|RigidBody|Collidable|Collision|Joint|Contact/.test(t));   // physics is behaviour too
     const pass = same && (r.nothingSkipped !== false ? true : skipped.length > 0 && lost.length === 0);
-    this.add({ name: '6 · Rust reader (x3d.wgpu loader)', pass, verdict: pass ? 'AGREE' : 'FAR', detail: r.ok ? keys.map((k) => `${k} ${r[k]}/${mine[k]}`).join(', ') + ` (loader/document)${r.nothingSkipped ? ', nothing skipped' : lost.length ? ', LOST: ' + lost.join('; ') : ', skipped behaviour only (not run by a still-image loader): ' + skipped.join('; ')}; ROUTEs ${mine.routes} in the document, ${r.routes} followed` : 'loader refused: ' + r.text });
+    this.add({ name: '6 · Rust reader (x3d.wgpu loader)', pass, verdict: pass ? 'AGREE' : 'FAR', detail: r.ok ? keys.map((k) => `${k} ${r[k]}/${mine[k]}`).join(', ') + (np ? `; triangles ${r.triangles} as the loader tessellates ${np} primitives (${Object.entries(mine.prims).map(([k, v]) => `${k} ${v}`).join(', ')}) plus ${mine.triangles} from meshes, not compared` : '') + ` (loader/document)${r.nothingSkipped ? ', nothing skipped' : lost.length ? ', LOST: ' + lost.join('; ') : ', skipped behaviour only (not run by a still-image loader): ' + skipped.join('; ')}; ROUTEs ${mine.routes} in the document, ${r.routes} followed` : 'loader refused: ' + r.text });
   },
   /** Witness 10: OpenUSD's validators (UsdValidation, all registered) on the translated stage. */
   async usdValidate(control) {
@@ -461,6 +509,18 @@ const Referee = (window.Referee = {
     const list = v.errors.map((e) => `${e.validator || e.name}: ${e.message}`).slice(0, 3).join(' | ');
     if (control) return this.add({ control: true, name: '10c · stage metadata stripped', pass: v.errors.length > 0, verdict: v.errors.length ? 'caught' : 'MISSED', detail: `upAxis and metersPerUnit removed: ${v.errors.length} errors (${list || 'none'}) (must be caught)` });
     this.add({ name: '10 · USD validators', pass: v.errors.length === 0, verdict: v.errors.length ? 'FAR' : 'AGREE', detail: `OpenUSD ${v.usd} UsdValidation, ${v.validators} validators: ${v.errors.length} errors${list ? ': ' + list : ''}` });
+  },
+  /** Witness 18: the X3D RigidBodyPhysics, read back from the composed USD stage (pxr): every body on the prim its ROUTE
+   *  moves, moving bodies with RigidBodyAPI and the X3D mass, fixed ones as colliders only, gravity, the contact material.
+   *  Control 18c: the physics layer written with two stones' masses swapped must be caught. */
+  async physicsBridge(control) {
+    if (!S.stage || !S.stage.physics) return;
+    const st = control ? await api({ op: 'usdstage', sha: S.usd.sha, x3d: S.doc, corrupt: true }) : S.stage, c = st.physics.check, X = st.physics.x3d;
+    const how = [...new Set(c.bodies.map((b) => b.how.split(' ')[0]))].join(', '), v = st.validation;
+    const detail = `${X.bodies.length} X3D RigidBody → ${c.bodies.filter((b) => b.prim).length} prims (linked by ${how}); ${c.bodies.filter((b) => b.rigidBodyAPI).length} with RigidBodyAPI + mass, ${c.bodies.filter((b) => b.fixed && b.colliders).length} static colliders; gravity Δ ${c.gravityErr.toExponential(1)}; contact material ${c.material ? 'friction ' + c.material.dynamicFriction.toFixed(3) + ', restitution ' + c.material.restitution.toFixed(3) : 'none'}${c.bad.length ? '; ' + c.bad.join('; ') : ''}${v ? `; OpenUSD ${st.usd} validators on the composed stage: ${v.errors.length} errors of ${v.validators}` : ''}`;
+    if (control) return this.add({ control: true, name: '18c · two stones\' masses swapped in the physics layer', pass: !c.ok, verdict: c.ok ? 'MISSED' : 'caught', detail: detail + ' (must be caught)' });
+    const ok = c.ok && (!v || v.errors.length === 0);
+    this.add({ name: '18 · Physics bridge (X3D → UsdPhysics, read back)', pass: ok, verdict: ok ? `AGREE ${c.bodies.length}/${c.bodies.length}` : 'FAR', detail });
   },
   async usdRoundTrip(control) {
     if (!S.usd || !S.usd.usdOk) return;
@@ -481,13 +541,16 @@ const Referee = (window.Referee = {
     this.add({ name, pass, verdict: pass ? 'AGREE' : 'FAR', detail: `${detail}: SIMULATED shown after ${shown() ? Math.round(ms) + ' ms' : 'more than 6 s'} (limit 2000 ms)` });
     return { ms, pass };
   },
+  async c1() {
+    // where the document draws per-vertex colour, a Color node overrides the material: corrupt what is drawn (rotate R->G->B)
+    const lib = !!(S.census && S.census.library), { doc: swapped, perVertex } = colourSwap(S.doc, { all: lib && !/<Color(RGBA)?\s+[^>]*color="/.test(S.doc) });
+    const h = await this.honesty(swapped, S.shot);
+    this.add({ control: true, name: '1c · colour swapped in the export', pass: h.verdict === 'FAR', verdict: h.verdict, detail: `${perVertex ? 'the per-vertex Color node\'s channels rotated (R→G→B)' : lib ? 'every material colour set to one blue (library control)' : 'the scene\'s first non-ground material recoloured'} in the document after Blender rendered: IoU ${h.iou.toFixed(3)}, p95 |Δ| ${h.p95.toFixed(1)}/255, ${(h.off48 * 100).toFixed(2)}% off by >48, mean ${h.meanDelta.toFixed(1)} (must be FAR)` });
+  },
   async controls() {  // each must FAIL; a control that passes is a broken witness
     // keep the controls that run alongside their witnesses (4gc, 12ac, 12gc, 15ac/bc/gc) and the agent's (7c, 8c); redo the rest
     this.rows = this.rows.filter((r) => !r.control || /^([78]|4g|12[abg]|15[abg])c /.test(r.name)); const sid = S.status.scene;
-    // where the document draws per-vertex colour, a Color node overrides the material: corrupt what is drawn (rotate R->G->B)
-    const { doc: swapped, perVertex } = colourSwap(S.doc);
-    const h = await this.honesty(swapped, S.shot);
-    this.add({ control: true, name: '1c · colour swapped in the export', pass: h.verdict === 'FAR', verdict: h.verdict, detail: `${perVertex ? 'the per-vertex Color node\'s channels rotated (R→G→B)' : 'the scene\'s first non-ground material recoloured'} in the document after Blender rendered: IoU ${h.iou.toFixed(3)}, p95 |Δ| ${h.p95.toFixed(1)}/255, ${(h.off48 * 100).toFixed(2)}% off by >48, mean ${h.meanDelta.toFixed(1)} (must be FAR)` });
+    await this.c1();
     if (S.census.instances > 0) {
       const dr = await exportDoc({ drop: 1 }); S.countCensus = dr.census; await loadAll(dr.x3d); const n = dr.census.instances, c = this.counts(n), caught = c.every((x) => x.count !== n);
       this.add({ control: true, name: '2c · one instance dropped', pass: caught, verdict: caught ? 'caught' : 'MISSED', detail: `Blender evaluated ${n}; engines hold ` + c.map((x) => `${x.engine} ${x.count}`).join(', ') + ' (must differ)' });
@@ -501,7 +564,7 @@ const Referee = (window.Referee = {
     if (S.census.behaviour && !S.census.behaviour.rocks) await this.behaviour(M2.shiftKeys(S.doc, 'CI_' + S.census.behaviour.object), true);
     let bad = S.doc.replace(/coordIndex="(\d+)/, 'coordIndex="x$1');
     if (bad === S.doc) this.add({ control: true, name: '6c · malformed coordIndex', pass: true, verdict: 'SKIP', detail: 'not applicable: this document has no coordIndex to corrupt (G5 is splats only). Not counted.' });
-    else await this.rust(bad, true); await this.usdRoundTrip(true); await this.usdValidate(true);
+    else await this.rust(bad, true); await this.usdRoundTrip(true); await this.usdValidate(true); await this.physicsBridge(true);
     if (S.m4) { await S.m4.control7(); await S.m4.witness8(); }
   },
 });
@@ -547,10 +610,33 @@ async function main() {
   $('run-wit').onclick = () => Referee.witnesses(); $('run-ctl').onclick = () => Referee.controls();
   $('scene-sel').onchange = async (e) => { $('verdict').textContent = 'referee: building ' + e.target.value + '…'; Referee.rows = []; Referee.draw(); await api({ op: 'build', scene: e.target.value }); drawGraph(await api({ op: 'graph' })); await refresh(); };
   setupOverlays();
+  await libraryMenu();
   S.m4 = M4.init({ api, refresh, Referee, S, frames });
   S.tour = TOUR.init({ api, refresh, Referee, S, drawGraph, $ });
   window.BZ.ready = true;
   await S.m4.witness8();
+}
+// ---------- the library: 84 authored X3D scenes in the scene menu, each routed through Blender ----------
+S.libSource = (() => { try { return localStorage.getItem('bz-libsrc') || 'blender'; } catch (e) { return 'blender'; } })();
+async function libraryMenu() {
+  const lib = await api({ op: 'library' }).catch(() => null); if (!lib || !lib.scenes.length) return; S.library = lib;
+  const sel = $('scene-sel'), first = document.createElement('optgroup'); first.label = 'Blender showcases (geometry nodes)';
+  while (sel.firstChild) first.append(sel.firstChild); sel.append(first);
+  for (const [set, label] of Object.entries(lib.sets)) {
+    const g = document.createElement('optgroup'), list = lib.scenes.filter((q) => q.set === set); g.label = `${label} · ${list.length}`;
+    for (const q of list) { const o = document.createElement('option'); o.value = q.id; o.textContent = `${q.title}${q.routes ? ` · ${q.routes} ROUTEs` : ''}`; o.title = q.description; g.append(o); }
+    sel.append(g);
+  }
+  if (S.status) sel.value = S.status.scene;
+}
+function libCard() {
+  const card = $('lib-card'), q = S.library && S.library.scenes.find((x) => x.id === S.status.scene); if (!q) return; card.hidden = false; card.textContent = '';
+  const h = document.createElement('b'); h.textContent = q.title; const d = document.createElement('p'); d.textContent = q.description || '';
+  const c = document.createElement('p'); c.className = 'lib-census'; c.textContent = `${S.library.sets[q.set]} · ${(q.bytes / 1024).toFixed(0)} KiB · ${q.defs} DEFs · ${q.routes} ROUTEs · ${q.types} node types: ` + Object.entries(q.census).map(([k, v]) => `${k} ${v}`).join(', ');
+  const sw = document.createElement('div'); sw.className = 'lib-src';
+  for (const [v, t] of [['blender', "engines draw Blender's re-export"], ['authored', 'engines draw the authored file']]) { const b = document.createElement('button'); b.textContent = t; b.className = S.libSource === v ? 'on' : ''; b.onclick = async () => { S.libSource = v; try { localStorage.setItem('bz-libsrc', v); } catch (e) { /* per visit */ } Referee.rows = []; await refresh(); }; sw.append(b); }
+  const how = document.createElement('p'); how.className = 'lib-how'; how.textContent = S.status.mode === 'live' ? 'Blender imported this file with x3d-blender-io and exported it again; witness 17 lists what survived.' : 'Blender is not connected: the authored file is shown as written.';
+  card.append(h, d, c, sw, how);
 }
 // three.js walk (tile D) and x3d.wgpu capabilities (tile E): overlays on their tiles
 let tracker = null;

@@ -15,6 +15,20 @@ export function normalise(xml) {
   const notes = { stripped: {}, facesToTriangles: 0, polygonsSplit: 0, droppedChildren: {} };
   const bump = (o, k, n = 1) => { o[k] = (o[k] || 0) + n; };
   let out = xml.replace(/<!DOCTYPE[^>]*>/, '');
+  // X3D RigidBodyPhysics: x3d.nVidia refuses the whole scene on it ("node RigidBodyCollection not handled"). It is taken
+  // out here, with every ROUTE that touches a node inside it, and written back as UsdPhysics in a layer of its own
+  // (tools/usd_stage.py), so the geometry, looks and keyframes still translate.
+  out = out.replace(/<RigidBodyCollection\b[\s\S]*?<\/RigidBodyCollection>/g, (blk) => {
+    bump(notes.stripped, 'RigidBodyCollection'); notes.physics = true;
+    notes.bodies = (notes.bodies || 0) + (blk.match(/<RigidBody\b/g) || []).length;
+    const defs = new Set([...blk.matchAll(/\sDEF="([^"]+)"/g)].map((m) => m[1]));
+    notes._defs = [...(notes._defs || []), ...defs]; return '';
+  });
+  if (notes._defs) {
+    const defs = new Set(notes._defs); delete notes._defs;
+    out = out.replace(/\s*<ROUTE\b[^>]*\/>/g, (r) => { const f = (r.match(/fromNode="([^"]+)"/) || [])[1], t = (r.match(/toNode="([^"]+)"/) || [])[1]; if (defs.has(f) || defs.has(t)) { bump(notes.stripped, 'ROUTE (physics)'); return ''; } return r; });
+  }
+  out = out.replace(/<!-- link: enabled="false"[^>]*-->\s*/g, '');
   for (const tag of ['Viewpoint', 'NavigationInfo', 'Background']) out = out.replace(new RegExp(`\\s*<${tag}\\b[^>]*?/>`, 'g'), () => { bump(notes.stripped, tag); return ''; });
   out = out.replace(/<IndexedFaceSet\b([^>]*?)(\/>|>([\s\S]*?)<\/IndexedFaceSet>)/g, (m, attrs, end, body) => {
     const use = attrs.match(/\bUSE="([^"]*)"/);

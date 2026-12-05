@@ -110,12 +110,16 @@ fun watch(file: File) {
     }
 }
 
+// X3D files carry a DOCTYPE, so it cannot be refused outright; nothing it names is ever fetched or expanded
 fun dom(file: File) = DocumentBuilderFactory.newInstance().apply {
     isNamespaceAware = false
+    setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true)
     setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)   // never fetch the X3D DTD
-    setFeature("http://apache.org/xml/features/disallow-doctype-decl", false)
+    setFeature("http://xml.org/sax/features/external-general-entities", false)
+    setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+    isXIncludeAware = false
     isExpandEntityReferences = false
-}.newDocumentBuilder().parse(file)
+}.newDocumentBuilder().apply { setEntityResolver { _, _ -> org.xml.sax.InputSource(java.io.StringReader("")) } }.parse(file)
 
 fun main(args: Array<String>) {
     when (args.getOrNull(0)) {

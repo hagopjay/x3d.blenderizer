@@ -344,6 +344,9 @@ function serve() {
   http.createServer(async (q, r) => {
     const url = new URL(q.url, 'http://x'), p = url.pathname;
     if (![`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(q.headers.host)) { r.writeHead(403); return r.end('host not allowed'); }   // DNS rebinding
+      // cross-site requests: any other page in the browser could POST a "simple" request here (no preflight) and change
+      // scene inputs or fire the agent on the key's budget. Browsers always send Origin on such requests; tools (curl) send none.
+      if (q.headers.origin && ![`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(q.headers.origin)) { r.writeHead(403); return r.end('cross-origin request refused'); }
     const send = (code, body, type = 'application/json') => { r.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' }); r.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
     try {
       if (p === '/api/events') {

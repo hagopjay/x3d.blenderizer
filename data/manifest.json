@@ -1,0 +1,49 @@
+{
+ "stamp": 1796451912265,
+ "blender": "5.3.0",
+ "built": "2026-12-05T06:28:57.445Z",
+ "scenes": [
+  {
+   "scene": "G1",
+   "title": "phyllotaxis bloom",
+   "x3d": "G1.x3d",
+   "shot": "G1-shot.png",
+   "splats": false
+  },
+  {
+   "scene": "G2",
+   "title": "spiral ribbon",
+   "x3d": "G2.x3d",
+   "shot": "G2-shot.png",
+   "splats": false
+  },
+  {
+   "scene": "G3",
+   "title": "terrain + slope scatter",
+   "x3d": "G3.x3d",
+   "shot": "G3-shot.png",
+   "splats": false
+  },
+  {
+   "scene": "G4",
+   "title": "drape (simulation zone)",
+   "x3d": "G4.x3d",
+   "shot": "G4-shot.png",
+   "splats": false
+  },
+  {
+   "scene": "G5",
+   "title": "captured splats",
+   "x3d": "G5.x3d",
+   "shot": "G5-shot.png",
+   "splats": true
+  },
+  {
+   "scene": "G6",
+   "title": "rockfall (Bullet rigid bodies)",
+   "x3d": "G6.x3d",
+   "shot": "G6-shot.png",
+   "splats": false
+  }
+ ]
+}

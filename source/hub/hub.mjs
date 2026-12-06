@@ -439,21 +439,33 @@ async function usdOp(req) {
     ] };
   }
 }
-// Public mode (a hosted Space): every visitor shares this hub, so what they can reach is narrowed here, at the HTTP edge
-// (internal calls to op() are not gated). Never from the public: code reload, the tripwire, writes to disk; the NVIDIA
-// agent and muse only if the owner opts in (they spend the owner's key). Shots capped at 1024 px; 60 commands a minute
-// per client address.
-const PUBLIC_DENY = /^(reload|tripwire|tour-save|replay-save|muse-react)$/, PUBLIC_KEYED = /^(agent-tick|agent-critique|muse-now)$/;
-const rate = new Map();
+// Public mode (a hosted Space): every visitor shares this hub, so what they can reach is an allowlist, checked at the HTTP
+// edge (internal calls to op() are not gated). Allowed: viewing, building and setting the shared scene, and the witnesses
+// (cached by content; a document they carry is capped at 8 MB). The NVIDIA agent and muse only on the owner's opt-in
+// (they spend the owner's key). Never public: code reload, the tripwire, anything that writes client data to disk
+// (tour/replay saves, ledger reactions, the x3dom census) and the local Rust loader. Shots capped at 1024 px.
+// Rate: 60 commands a minute per client, 600 in all.
+const PUBLIC_ALLOW = new Set(['x3d', 'params', 'graph', 'build', 'set', 'shot', 'play', 'library', 'lib-source', 'splatformats', 'tour-latest',
+  'conformance', 'preflight', 'packages', 'package-check', 'usd', 'usdstage', 'usdvalidate', 'usd-render', 'roundtrip', 'mujoco', 'scenelaws',
+  'usdjoints', 'tensegrity', 'agent-info', 'muse-list']);
+const PUBLIC_KEYED = new Set(['agent-tick', 'agent-critique', 'agent-validate', 'agent-verdict', 'muse-now']);
+const rate = new Map(), all = [];
 function publicGate(req, ip) {
   if (!PUBLIC) return;
-  if (PUBLIC_DENY.test(req.op)) throw new Error(req.op + ' is not available on the public hub');
-  if (PUBLIC_KEYED.test(req.op) && process.env.BLENDERIZER_ALLOW_AGENT !== '1') throw new Error(req.op + ' is off on the public hub (it spends the owner\'s NVIDIA key)');
+  const keyed = PUBLIC_KEYED.has(req.op) && process.env.BLENDERIZER_ALLOW_AGENT === '1';
+  if (!PUBLIC_ALLOW.has(req.op) && !keyed) throw new Error(String(req.op).slice(0, 40) + ' is not available on the public hub');
+  for (const k of ['x3d', 'xml', 'text']) if (typeof req[k] === 'string' && req[k].length > 8e6) throw new Error('document too large for the public hub (8 MB)');
   if (req.op === 'shot') { req.w = Math.min(1024, Math.max(16, req.w | 0 || 256)); req.h = Math.min(1024, Math.max(16, req.h | 0 || 256)); }
-  const now = Date.now(), q = (rate.get(ip) || []).filter((t) => now - t < 60000); q.push(now); rate.set(ip, q);
-  if (rate.size > 5000) rate.clear();
-  if (q.length > 60) throw new Error('too many requests: 60 a minute');
+  const now = Date.now(), fresh = (q) => q.filter((t) => now - t < 60000);
+  while (all.length && now - all[0] >= 60000) all.shift();
+  if (all.length >= 600) throw new Error('the public hub is busy: try again in a minute');
+  if (rate.size > 5000) for (const [k, q] of rate) { const f = fresh(q); if (f.length) rate.set(k, f); else rate.delete(k); }
+  const q = fresh(rate.get(ip) || []);
+  if (q.length >= 60) throw new Error('too many requests: 60 a minute');
+  q.push(now); rate.set(ip, q); all.push(now);
 }
+// behind Hugging Face's proxy the client is the entry the proxy appended, the rightmost; a client can only add entries to its left
+const clientOf = (q) => { const xf = String(q.headers['x-forwarded-for'] || '').split(',').map((v) => v.trim()).filter(Boolean); return (PUBLIC && xf.length ? xf[xf.length - 1] : q.socket.remoteAddress) || '?'; };
 async function op(req) {
   const r = await op0(req);
   if (req.op === 'x3d' && agentPatch && agentPatch.scene === state.scene && !req.raw) return { ...r, x3d: applyPatch(r.x3d, agentPatch.ops), census: { ...r.census, patched: agentPatch.ops } };
@@ -665,7 +677,7 @@ function serve() {
       if (p.startsWith('/api/usda/')) { const f = usdaBySha.get(p.slice(10)); if (!f) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'inline; filename="scene.usda"' }); return r.end(readFileSync(f)); }
       if (p === '/api/cmd' && q.method === 'POST') {
         let body = ''; for await (const c of q) body += c;
-        try { const req = JSON.parse(body); publicGate(req, String(q.headers['x-forwarded-for'] || q.socket.remoteAddress || '').split(',')[0].trim()); return send(200, { ok: true, ...(await op(req)) }); } catch (e) { return send(200, { ok: false, error: e.message, mode: state.mode }); }
+        try { const req = JSON.parse(body); publicGate(req, clientOf(q)); return send(200, { ok: true, ...(await op(req)) }); } catch (e) { return send(200, { ok: false, error: e.message, mode: state.mode }); }
       }
       if (TEST && p === '/api/test/freeze') { state.frozen = url.searchParams.get('on') !== '0'; emit('status', status()); return send(200, { frozen: state.frozen }); }
       if (p.startsWith('/splat/')) {   // G5's SPZ captures, by allow-listed name only (no paths from the request reach the disk)

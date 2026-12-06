@@ -450,8 +450,17 @@ const PUBLIC_ALLOW = new Set(['x3d', 'params', 'graph', 'build', 'set', 'shot', 
   'usdjoints', 'tensegrity', 'agent-info', 'muse-list']);
 const PUBLIC_KEYED = new Set(['agent-tick', 'agent-critique', 'agent-validate', 'agent-verdict', 'muse-now']);
 const rate = new Map(), all = [];
+// disk: documents sent by visitors become cache entries; past the quota those ops stop (measured once a minute)
+const QUOTA = Number(process.env.BLENDERIZER_CACHE_QUOTA || 2e9);
+let cacheBytes = 0;
+const du = (d) => { let n = 0; for (const e of readdirSync(d, { withFileTypes: true })) { try { n += e.isDirectory() ? du(join(d, e.name)) : statSync(join(d, e.name)).size; } catch { /* gone */ } } return n; };
+const measure = () => { try { cacheBytes = du(CACHE); } catch { /* keep the last */ } };
+if (PUBLIC) { measure(); setInterval(measure, 60000).unref(); }
 function publicGate(req, ip) {
   if (!PUBLIC) return;
+  if (['x3d', 'xml', 'text'].some((k) => typeof req[k] === 'string' && req.op !== 'x3d') && cacheBytes > QUOTA) throw new Error('the public hub\'s cache is full: documents from the page are paused until it restarts');
+  if ('seconds' in req) req.seconds = Math.min(8, Math.max(0.5, +req.seconds || 4));
+  if ('keys' in req) req.keys = Math.min(400, Math.max(2, req.keys | 0 || 97));
   const keyed = PUBLIC_KEYED.has(req.op) && process.env.BLENDERIZER_ALLOW_AGENT === '1';
   if (!PUBLIC_ALLOW.has(req.op) && !keyed) throw new Error(String(req.op).slice(0, 40) + ' is not available on the public hub');
   for (const k of ['x3d', 'xml', 'text']) if (typeof req[k] === 'string' && req[k].length > 8e6) throw new Error('document too large for the public hub (8 MB)');

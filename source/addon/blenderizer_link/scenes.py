@@ -567,13 +567,25 @@ def g6_rocks():
     stone = _material("Stone", (0.42, 0.36, 0.30))
     slope = math.radians(v["Slope"])
     top_z = 1.0 + 2.0 * math.sin(slope)        # the ramp's high end (x = -2 cos) sits this high
+    placed = []
     for i in range(int(v["Count"])):
         r = rng.uniform(0.11, 0.2)
         bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=r)
         ob = bpy.context.active_object
         ob.name = ob.data.name = "G6_Rock_%02d" % i
         ob.scale = (1.0, rng.uniform(0.75, 1.15), rng.uniform(0.6, 0.95))
-        ob.location = (rng.uniform(-1.9, -1.0) * math.cos(slope), rng.uniform(-0.8, 0.8), top_z + v["Drop"] + 0.45 * i / max(1, v["Count"]))
+        # no stone may be born inside another: witness 21b (2026-12-06) found six of twelve spawned interpenetrating, and
+        # Bullet's penetration recovery kicked them apart at the first step (about 248 J from nowhere; one stone left
+        # upward at 1.4 m/s). Bounding spheres (r x 1.15, the largest stretch) must clear each other by 2 cm; a stone
+        # that does not fit in the patch after 200 tries goes one layer up. Same Seed, same stones.
+        R = r * 1.15
+        for tries in range(400):
+            layer = tries // 200
+            p = (rng.uniform(-1.9, -1.0) * math.cos(slope), rng.uniform(-0.8, 0.8), top_z + v["Drop"] + rng.uniform(0.0, 0.45) + layer * 0.45)
+            if all(math.dist(p, q) >= R + qr + 0.02 for q, qr in placed):
+                break
+        placed.append((p, R))
+        ob.location = p
         ob.rotation_euler = (rng.uniform(0, math.tau), rng.uniform(0, math.tau), rng.uniform(0, math.tau))
         ob.data.materials.append(stone)
         bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)   # the hull and the export see the stone as it is
@@ -935,6 +947,11 @@ def build_library(scene_id):
     if not m:
         raise ValueError("bad library id %r" % scene_id)
     path = os.path.normpath(os.path.join(LIBRARY, m.group(1), m.group(2) + ".x3d"))
+    # the hub writes the Director-expanded copy (plain X3D: <Repeat>/<Bake>/<InstancedShapes> unrolled) before it asks for
+    # a build; the importer reads that, else it would skip every piece inside the shorthand
+    exp = os.path.normpath(os.path.join(LIBRARY, "..", "cache", "lib-expanded", m.group(1), m.group(2) + ".x3d"))
+    if os.path.isfile(exp):
+        path = exp
     if not os.path.isfile(path):
         raise FileNotFoundError("library has no %s" % scene_id)
     for name in ("Ground", "Sun"):   # the showcases' stage would be exported with the scene: the file brings its own lights
@@ -970,3 +987,26 @@ def build(scene_id):
         return build_library(scene_id)
     ensure_stage(ground=scene_id not in ("G3", "G5", "G6", "G7", "G8", "G9", "G10", "G11"))   # these bring their own ground, or none   # G3 has its terrain, G5 its captures' ground, G6 a floor
     return BUILDERS[scene_id]()
+
+
+# G12-G23 live in gn_more.py (formulas compiled into node trees by its Expr); reloaded with this module
+import importlib as _il  # noqa: E402
+from . import gn_more as _gm  # noqa: E402
+_gm = _il.reload(_gm)
+BUILDERS.update(_gm.BUILDERS)
+from . import gn_fuller as _gf  # noqa: E402   G20: Fuller's dome as a truss + the six-strut tensegrity (UsdPhysics twin)
+_gf = _il.reload(_gf)
+BUILDERS["G20"] = _gf.build_g20
+
+
+class _VertexColour(tuple):
+    """`scene in VERTEX_COLOUR` decides the Blender shot's colour source. Library scenes are decided by what the import
+    made: if any imported mesh carries a colour attribute (a <Bake> writes per-face Color), the shot draws it; else the
+    material. Without this the shot drew megacity's towers white and witness 1 compared that with X_ITE's colours."""
+    def __contains__(self, sid):
+        if isinstance(sid, str) and sid.startswith("L:"):
+            return any(o.type == "MESH" and o.get("bz_lib") and len(o.data.color_attributes) for o in bpy.data.objects)
+        return tuple.__contains__(self, sid)
+
+
+VERTEX_COLOUR = _VertexColour(VERTEX_COLOUR + tuple(_gm.BUILDERS))

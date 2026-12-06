@@ -71,11 +71,21 @@ export function renderUsd(box, st, ctx) {
   const tabs = box.querySelector('#usd-tabs'), body = box.querySelector('#usd-body');
   let tab = ctx.tab || 'stage', sel = ctx.sel || (st.prims.find((p) => p.schemas.some((s) => s.startsWith('Physics')) && p.props.length) || st.prims[0] || {}).path, filter = '';
   const draw0 = () => draw();
+  ctx.redraw = () => { if (tab === 'storm') draw(); };
+  // OpenUSD's own renderer on x3d.nVidia's stage: three views, rendered headless by the hub and saved under cache/storm
+  const storm = () => {
+    const r = ctx.storm;
+    if (!r) { body.append(el('div', 'cap', 'Hydra Storm is rendering this stage (headless, on Metal)…')); return; }
+    if (!r.rendered) { body.append(el('div', 'cap', 'Storm could not render this stage: ' + (r.error || 'no image'))); return; }
+    const row = el('div', 'stormrow');
+    for (const v of r.views) { const f = el('figure', 'storm'); const im = new Image(); im.src = `/api/storm/${r.sha}/${v.file}`; im.alt = 'Hydra Storm render, ' + v.view; f.append(im, el('figcaption', null, `${v.view}${v.seconds != null ? ` at t = ${v.seconds} s (keyframes as timeSamples)` : ''} · ${v.ms} ms`)); row.append(f); }
+    body.append(row, el('div', 'cap', `Rendered by ${r.via}, ${r.ms} ms in all${r.cache === 'hit' ? ' (saved earlier, served from cache/storm)' : ', saved under cache/storm'}. The camera is authored in the session layer only; the package is untouched. Storm draws what is IN the stage: what x3d.nVidia lost or the healer moved to the sidecar is not here, which is the point of looking.`));
+  };
   const draw = () => {
     tabs.textContent = '';
-    for (const [k, t] of [['stage', 'stage'], ['opinions', 'opinions'], ['map', 'X3D ⇄ USD'], ['text', '.usda']]) { const b = el('button', 'tab' + (k === tab ? ' on' : ''), t); b.onclick = () => { tab = ctx.tab = k; draw(); }; tabs.append(b); }
+    for (const [k, t] of [['stage', 'stage'], ['storm', 'Storm render'], ['opinions', 'opinions'], ['map', 'X3D ⇄ USD'], ['text', '.usda']]) { const b = el('button', 'tab' + (k === tab ? ' on' : ''), t); b.onclick = () => { tab = ctx.tab = k; draw(); }; tabs.append(b); }
     body.textContent = ''; body.className = 'usd-' + tab;
-    if (tab === 'stage') stage(); else if (tab === 'opinions') opinions(); else if (tab === 'map') map(); else text();
+    if (tab === 'stage') stage(); else if (tab === 'storm') storm(); else if (tab === 'opinions') opinions(); else if (tab === 'map') map(); else text();
   };
   const layerUrl = (l) => (/\.physics\.usda$|\.stage\.usda$|\.splats\.usdc$/.test(l.name) ? '/api/usdlayer/' + l.name : '/api/usda/' + ctx.sha);
   function stage() {

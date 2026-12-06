@@ -4,12 +4,14 @@
 // --test adds /api/test/* routes for the witnesses' failing controls (freeze the heartbeat). No dependencies.
 import http from 'node:http';
 import net from 'node:net';
+import vm from 'node:vm';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { toUsd, roundTrip } from './usd.mjs';
 import { makeAgent, applyPatch } from './agent.mjs';
 import { makeMuse } from './muse.mjs';
+import { POLISH } from './polish.mjs';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, linkSync, copyFileSync, rmSync } from 'node:fs';
 import { join, resolve, dirname, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,12 +28,35 @@ export const DEFAULT_CAM = { target: [0, 0.55, 0], yaw: 0.6, pitch: 0.62, dist: 
 const SCENE_CAM = { G11: { target: [-2.1, 2.2, -2.8], yaw: 0.25, pitch: 0.18, dist: 9.5, fov: 1.1 },   // the bloom on the floor, the walls and dome behind
   G10: { target: [-2.1, 4, -2.8], yaw: 0, pitch: -0.2, dist: 8, fov: 1.2 },   // inside the rotunda: wall circle fitted to the splats (centre -2.1 -2.8, r 11, floor y -1); eye 2.4 up, looking a little up
   G5: { target: [0, 0.4, 0], yaw: 0.8, pitch: 0.3, dist: 5.6, fov: 0.8 }, G6: { target: [1.2, 0.7, 0], yaw: 0.35, pitch: 0.42, dist: 8.6, fov: 0.7854 },
-  G7: { target: [0, 0, 0], yaw: 0.5, pitch: 0.8, dist: 7.6, fov: 0.7854 }, G8: { target: [0, 0.35, 0], yaw: 0.6, pitch: 0.62, dist: 9.4, fov: 0.7854 }, G9: { target: [0, 1.4, 0], yaw: 0.7, pitch: 0.48, dist: 21, fov: 0.7854 } };
+  G7: { target: [0, 0, 0], yaw: 0.5, pitch: 0.8, dist: 7.6, fov: 0.7854 },
+  G15: { target: [0, 0.55, 0], yaw: 0.3, pitch: 1.0, dist: 5.4, fov: 0.7854 },   // looking down onto the plate, the way Chladni figures are shown
+  G19: { target: [0, 1.5, 0], yaw: 0.55, pitch: 0.28, dist: 5.6, fov: 0.7854 },   // the turning tesseract fills the frame
+  G20: { target: [0, 1.0, 0], yaw: 0.5, pitch: 0.2, dist: 5.5, fov: 0.85 },   // low, so the tensegrity reads through the dome's lower bays
+  G16: { target: [0, 0.4, 0], yaw: 0.45, pitch: 0.72, dist: 7.2, fov: 0.7854 },   // the two sources and the fan of fringes between them
+  G21: { target: [0, 0.9, 0], yaw: 0.2, pitch: 1.12, dist: 6.4, fov: 0.7854 },   // from above, as a harmonograph's pen draws
+  G8: { target: [0, 0.35, 0], yaw: 0.6, pitch: 0.62, dist: 9.4, fov: 0.7854 }, G9: { target: [0, 1.4, 0], yaw: 0.7, pitch: 0.48, dist: 21, fov: 0.7854 } };
 // the library: authored X3D scenes (library/index.json, built by tools/library-index.mjs) that Blender imports and re-exports
 const LIBRARY = (() => { try { return JSON.parse(readFileSync(join(ROOT, 'library', 'index.json'), 'utf8')); } catch (e) { return { sets: {}, scenes: [] }; } })();
 const LIB = new Map(LIBRARY.scenes.map((q) => [q.id, q]));
-const libDoc = (id) => readFileSync(join(ROOT, 'library', LIB.get(id).set, LIB.get(id).name + '.x3d'), 'utf8');
-export const camFor = (sid) => ({ ...DEFAULT_CAM, ...(SCENE_CAM[sid] || (LIB.get(sid) || {}).cam || {}) });
+// The library's large scenes use the Polys Director's shorthand (<Repeat>, <Bake>, <InstancedShapes>), which is not X3D:
+// an engine that does not know it skips the element and all inside it (found 2026-12-06: every large scene was drawn
+// without its baked pieces). The Director's own expanders (vendor/director, unchanged) run here, once per file; the
+// expanded copy is also written to cache/lib-expanded, which Blender's importer reads (scenes.build_library).
+const MACRO = (() => { const ctx = { window: {} }; vm.createContext(ctx); for (const f of ['repeat.js', 'bake.js']) vm.runInContext(readFileSync(join(ROOT, 'vendor', 'director', f), 'utf8'), ctx, { filename: f }); return ctx.window.Macro; })();
+const libRaw = (id) => readFileSync(join(ROOT, 'library', LIB.get(id).set, LIB.get(id).name + '.x3d'), 'utf8');
+const LIBX = new Map();
+const libDoc = (id) => {
+  if (LIBX.has(id)) return LIBX.get(id).x3d;
+  const raw = libRaw(id), macro = /<(Repeat|Bake|InstancedShapes)\b/.test(raw);
+  let x3d = raw, error = null;
+  if (macro) try { x3d = MACRO.expand(raw); } catch (e) { error = e.message; }
+  let polish = null; const P = POLISH[LIB.get(id).name]; if (P) { const r = P.apply(x3d); x3d = r.x3d; polish = r.added; }   // hub/polish.mjs: listed on the card
+  const L = LIB.get(id), out = join(CACHE, 'lib-expanded', L.set, L.name + '.x3d'); mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, x3d);
+  LIBX.set(id, { x3d, macro, error, polish, before: (raw.match(/<Shape\b/g) || []).length, after: (x3d.match(/<Shape\b/g) || []).length });
+  return x3d;
+};
+export const libMacro = (id) => (libDoc(id), LIBX.get(id));
+export const camFor = (sid) => ({ ...DEFAULT_CAM, ...(SCENE_CAM[sid] || (LIB.get(sid) || {}).cam || {}), ...((LIB.get(sid) && POLISH[LIB.get(sid).name] || {}).cam || {}) });
 
 // ---------- libraries the page loads from this origin (built once, cached by content) ----------
 const LOOM = join(WORK, 'polys-demo', 'loomx');
@@ -104,7 +129,8 @@ setInterval(async () => {
 // ---------- operations, live or baked ----------
 // exports are cached by content; the writer's and builders' own source is part of the key, so an edited writer never
 // gets an old document back
-const writerKey = () => sha(['x3dwrite.py', 'scenes.py'].map((f) => readFileSync(join(ROOT, 'addon', 'blenderizer_link', f), 'utf8')).join('\0')).slice(0, 12);
+// every builder file counts (found 2026-12-06: gn_more.py edits were served from a stale export cache)
+const writerKey = () => sha(['x3dwrite.py', 'scenes.py', 'gn_more.py', 'gn_fuller.py'].map((f) => { try { return readFileSync(join(ROOT, 'addon', 'blenderizer_link', f), 'utf8'); } catch { return ''; } }).join('\0')).slice(0, 12);
 const bakeDir = (sid) => join(ROOT, 'scenes', sid, 'bake');
 const pkey = (params) => sha(JSON.stringify(params.map((p) => [p.name, typeof p.value === 'number' ? +p.value.toFixed(4) : p.value])));
 const camKey = (c) => sha(JSON.stringify([c.target.map((v) => +v.toFixed(3)), +c.yaw.toFixed(3), +c.pitch.toFixed(3), +c.dist.toFixed(3), +(c.fov || 0.7854).toFixed(4)]));
@@ -120,7 +146,7 @@ function baked(sid, name) {
   return { ...JSON.parse(readFileSync(f, 'utf8')), baked: true };
 }
 let simParams = null;  // simulated mode: the preset in effect
-const SCENES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11'];
+const SCENES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'G16', 'G17', 'G18', 'G19', 'G20', 'G21', 'G22', 'G23'];
 const X3D_VIEW = join(WORK, 'wgpu-nbody', 'target', 'debug', 'x3d-view');   // x3d.wgpu's own loader (x3d-scene, Rust), built from this checkout
 /** x3d.wgpu's Rust loader on a document: its one-line summary as numbers, plus what it says it skipped. Cached by the document's hash. */
 function rustCensus(x3d) {
@@ -136,6 +162,7 @@ function rustCensus(x3d) {
 }
 // ---------- USD lane (M3) ----------
 const NV = join(WORK, 'nvidia-phase1', 'x3d.nVidia');
+const MUJOCO_PY = process.env.BLENDERIZER_MUJOCO_PY || join(homedir(), 'Projects', 'x3d', 'x3d_mcp', '.venv', 'bin', 'python');   // mujoco 3.17 lives in x3d_mcp's venv
 const USDCFG = { cacheDir: CACHE, nvidiaRepo: NV, python: join(WORK, 'nvidia-phase1', '.venv', 'bin', 'python'), pxr: '/Applications/Blender.app/Contents/Resources/5.3/python/lib/python3.13/site-packages', loom: join(WORK, 'loom-learnings-scivis') };
 const BLENDER = '/Applications/Blender.app/Contents/MacOS/Blender';
 const usdaBySha = new Map();
@@ -197,12 +224,114 @@ function splatFormats() {
   if (existsSync(inline)) { const b = statSync(inline).size; rows.push({ file: 'pantheon.x3d (gobbler-worlds-within)', label: 'X3D 4.1 GaussianSplats, inline', what: '50,058 splats merged from the 500k, as MFFloat text fields (degree-0 colour only)', readers: 'X_ITE draws it natively; the x3d.webgpu port matched X_ITE at 50 dB PSNR (2026-11-07 receipt)', bytes: b, perSplat: +(b / 50058).toFixed(1), splats: 50058 }); }
   return { ok: true, splats: n, rows };
 }
+// witness 25's controls: one deliberate break per scene, each of which the grading must catch
+function lawsControl(name, x) {
+  if (name === 'galton-board') { let i = 0; return x.replace(/(<PositionInterpolator DEF="[^"]+" key="[^"]*" keyValue=")([^"]*)"/g, (m, h, v) => (i++ % 2 ? m : h + v.split(',').map((t) => { const q = t.trim().split(/\s+/).map(Number); return `${(q[0] + 1.8).toFixed(4)} ${q[1]} ${q[2]}`; }).join(', ') + '"')); }   // half the balls land two bins right
+  if (name === 'hopf-fibration') return x.replace(/(<PositionInterpolator DEF="I1" key="[^"]*" keyValue=")([^"]*)"/, (m, h, v) => h + v.split(',').map((t) => { const q = t.trim().split(/\s+/).map(Number); return `${q[0] + 9} ${q[1]} ${q[2]}`; }).join(', ') + '"');   // one fibre pulled 9 m away: unlinked from the other 89
+  if (name === 'wave-pendulum') return x.replace(/(<TimeSensor DEF="P30" cycleInterval=")([\d.]+)"/, (m, h, c) => h + (+c * 1.03).toFixed(4) + '"');   // pendulum 30 three percent slow
+  if (name === 'chaos-fan') { let n = 0; return x.replace(/(<OrientationInterpolator DEF="[^"]+" key="[^"]*" keyValue=")([^"]*)"/, (m, h, v) => { const q = v.split(','); for (let i = Math.floor(q.length * 0.75); i < q.length; i++) { const a = q[i].trim().split(/\s+/).map(Number); a[3] += 0.01; q[i] = ' ' + a.join(' '); n++; } return h + q.join(',').trim() + '"'; }); }   // the way back misses by 0.01 rad
+  if (name === 'domino-galaxy') { let i = 0; return x.replace(/(<OrientationInterpolator DEF="[^"]+" key=")0 ([\d.]+) ([\d.]+) ([\d.]+) /g, (m, h, a, b, c) => (i++ % 2 ? m : `${h}0 ${(+a + 0.04).toFixed(4)} ${(+b + 0.04).toFixed(4)} ${(+c + 0.04).toFixed(4)} `)); }   // every other domino 0.36 s late
+  if (name === 'life-on-a-torus') return x.replace(/(<PositionInterpolator DEF="[^"]+" key="[^"]*" keyValue="[^"]*?)1 1 1/, '$10.001 0.001 0.001');   // one live cell killed for a generation
+  if (name === 'rubik-engine') return x.replace(/(<OrientationInterpolator DEF="[^"]+" key="[^"]*" keyValue="[^,]*, [^,]*, )-1 0 0 1\.5708/, '$1-1 0 0 0.7854');   // one cubie stops half way through a turn
+  if (name === 'kinetic-ocean') return x.replace(/(<PositionInterpolator DEF="I2" key="[^"]*" keyValue=")([^"]*)"/, (m, h, v) => h + v.split(',').map((t) => { const q = t.trim().split(/\s+/).map(Number); return `${q[0]} ${(q[1] * 1.5).toFixed(4)} ${q[2]}`; }).join(', ') + '"');   // one column swings half as high again
+  if (name === 'seven-shell-firework') { let i = 0; return x.replace(/(<PositionInterpolator DEF="[^"]+" key="[^"]*" keyValue=")([^"]*)("\/>\s*)(?=)/g, (m, h, v, z) => { const ys = v.split(',').map((t) => t.trim().split(/\s+/).map(Number)); if (ys.length < 8 || i++ % 2) return m; const top = Math.max(...ys.map((q) => q[1])); return h + ys.map((q) => `${q[0]} ${(top + (q[1] - top) * 1.5).toFixed(4)} ${q[2]}`).join(', ') + z; }); }   // every other spark falls half as fast again
+  if (name === 'fourier-scribe') return x.replace(/(<OrientationInterpolator DEF="[^"]+" key="0 0\.25 0\.5 0\.75 1" keyValue=")([^"]*)"/, (m, h, v) => h + v.split(',').map((t) => { const q = t.trim().split(/\s+/).map(Number); return `${q[0]} ${q[1]} ${q[2]} ${(q[3] * 1.1).toFixed(4)}`; }).join(', ') + '"');   // one arm turns 10 % off its harmonic
+  // G scenes (2026-12-06): each control breaks the one thing its witness claims
+  const segOf = (x, obj) => { const i = x.search(new RegExp('<IndexedFaceSet DEF="ME_' + obj + '[^"]*"')); return i < 0 ? null : [i, x.indexOf('</IndexedFaceSet>', i)]; };
+  const mapPoints = (seg, fn) => seg.replace(/(<Coordinate[^>]*point=")([^"]*)"/, (m, h, v) => { const a = v.trim().split(/\s+/).map(Number), o = []; for (let i = 0; i < a.length; i += 3) o.push(fn(a[i], a[i + 1], a[i + 2]).map((t) => +t.toFixed(6)).join(' ')); return h + o.join(' ') + '"'; });
+  const inSeg = (x, obj, fn) => { const r = segOf(x, obj); return r ? x.slice(0, r[0]) + fn(x.slice(r[0], r[1])) + x.slice(r[1]) : x; };
+  if (name === 'G20') return inSeg(x, 'G20_Dome', (seg) => seg.replace(/(<Color(?:RGBA)?[^>]*color=")([^"]*)"/, (m, h, v) => { const a = v.trim().split(/\s+/), n = /RGBA/.test(m) ? 4 : 3; for (let i = 0; i < a.length; i += n) [a[i], a[i + 2]] = [a[i + 2], a[i]]; return h + a.join(' ') + '"'; }));   // tension drawn as compression and back
+  if (name === 'G15') return x.replace(/(<CoordinateInterpolator DEF="CI_G15_Chladni" key="([^"]*)" keyValue=")([^"]*)"/, (m, h, keys, v) => { const n = keys.trim().split(/\s+/).length, a = v.trim().split(/\s+/), per = a.length / n, first = a.slice(0, per).join(' '); return h + Array(n).fill(first).join(' ') + '"'; });   // the sand never moves
+  if (name === 'G19') { const y = inSeg(x, 'G19_Tesseract', (seg) => mapPoints(seg, (a, b, c) => [a * 1.05, b, c])); return y.replace(/(<CoordinateInterpolator DEF="CI_G19_Tesseract" key="[^"]*" keyValue=")([^"]*)"/, (m, h, v) => { const a = v.trim().split(/\s+/).map(Number); for (let i = 0; i < a.length; i += 3) a[i] = +(a[i] * 1.05).toFixed(6); return h + a.join(' ') + '"'; }); }   // the shadow stretched 5 % in x
+  if (name === 'G16') return inSeg(x, 'G16_Ripple', (seg) => mapPoints(seg, (a, b, c) => [a, b, a > 0 ? 0.4 + (c - 0.4) * 1.3 : c]));   // one half of the tank 30 % taller
+  if (name === 'G21') return inSeg(x, 'G21_Harmonograph', (seg) => mapPoints(seg, (a, b, c) => [a * Math.exp(0.9 * (1.55 - c) / 1.2), b, c]));   // the x pendulums lose their friction (0.01 per radian less damping)
+  return x;
+}
 async function usdOp(req) {
   if (req.op === 'usd') {
     const r = await toUsd({ ...USDCFG, xml: req.x3d });
-    if (!r.ok) return { ok: true, usdOk: false, refused: r.refused, notes: r.notes, translator: r.translator };
+    if (!r.ok) return { ok: true, usdOk: false, refused: r.refused, notes: r.notes, heal: r.heal, translator: r.translator };
     usdaBySha.set(r.sha, r.usdaPath);
-    return { ok: true, usdOk: true, sha: r.sha, bytes: Buffer.byteLength(r.usda), head: r.usda.split('\n').slice(0, 120).join('\n'), tree: stageTree(r.usda), report: { ...r.report, lost: r.report.lost }, notes: r.notes, translator: r.translator, cache: r.cache };
+    return { ok: true, usdOk: true, sha: r.sha, bytes: Buffer.byteLength(r.usda), head: r.usda.split('\n').slice(0, 120).join('\n'), tree: stageTree(r.usda), report: { ...r.report, lost: r.report.lost }, notes: r.notes, heal: r.heal, translator: r.translator, cache: r.cache };
+  }
+  if (req.op === 'mujoco') {   // witness 24: the same X3D RigidBodyPhysics in MuJoCo (tools/x3d_mujoco.py, x3d_mcp's venv)
+    if (typeof req.x3d !== 'string' || req.x3d.length > 32e6) throw new Error('x3d text required');
+    const q = { x3d: req.x3d, seconds: +req.seconds || 4, keys: Math.min(2000, Math.max(2, req.keys | 0 || 97)), eps: 1e-6, inertia: req.inertia === 'mesh' ? 'mesh' : 'bullet', quick: !!req.quick, target: Array.isArray(req.target) && req.target.length === 3 && req.target.every(Number.isFinite) ? req.target : null };
+    const k = sha(JSON.stringify(q) + fileSha(join(ROOT, 'tools', 'x3d_mujoco.py'))), dir = join(CACHE, 'mujoco'), f = join(dir, k + '.json'); mkdirSync(dir, { recursive: true });   // a new converter is a new run
+    if (existsSync(f)) return { ...JSON.parse(readFileSync(f, 'utf8')), ran: true, ok: true, key: k, cache: 'hit' };
+    return new Promise((ok) => { const p = execFile(MUJOCO_PY, [join(ROOT, 'tools', 'x3d_mujoco.py')], { timeout: 180000, maxBuffer: 256e6 }, (err, out, errout) => {
+      let r; try { r = JSON.parse(String(out).trim().split('\n').pop()); } catch { r = { ok: false, error: (String(errout) || String(err)).trim().split('\n').slice(-3).join(' ') }; }
+      if (r.ok) { writeFileSync(join(dir, k + '.xml'), r.mjcf); delete r.mjcf; writeFileSync(f, JSON.stringify(r)); }
+      ok({ ...r, ran: !!r.ok, ok: true, key: k }); }); p.stdin.end(JSON.stringify(q)); });
+  }
+  if (req.op === 'scenelaws') {   // witness 25: the physics a scene claims. Library: from its authored keys; G scenes (G15 G16 G19 G20 G21): from Blender's live export and the scene's sliders (tools/scene_laws.py)
+    const isG = /^G\d+$/.test(req.id);
+    if (!isG && !LIB.has(req.id)) throw new Error('not in the library: ' + req.id);
+    let name, x3d, params = null;
+    if (isG) {
+      if (state.scene !== req.id) return { ok: true, ran: false, error: req.id + ' is not the scene in Blender' };
+      name = req.id; const raw = (await op({ op: 'x3d', raw: true })).x3d; x3d = req.control ? lawsControl(name, raw) : raw;
+      params = Object.fromEntries(state.params.map((p) => [p.name, p.value]));
+    } else { name = LIB.get(req.id).name; x3d = req.control ? lawsControl(name, libRaw(req.id)) : libRaw(req.id); }
+    const k = sha(name + '\n' + x3d + JSON.stringify(params) + fileSha(join(ROOT, 'tools', 'scene_laws.py'))), dir = join(CACHE, 'scenelaws'), f = join(dir, k + '.json'); mkdirSync(dir, { recursive: true });
+    if (existsSync(f)) return { ...JSON.parse(readFileSync(f, 'utf8')), ran: true, ok: true, key: k, cache: 'hit', control: !!req.control };
+    return new Promise((ok) => { const p = execFile(MUJOCO_PY, [join(ROOT, 'tools', 'scene_laws.py')], { timeout: 180000, maxBuffer: 64e6 }, (err, out, errout) => {
+      let r; try { r = JSON.parse(String(out).trim().split('\n').pop()); } catch { r = { ok: false, error: (String(errout) || String(err)).trim().split('\n').slice(-3).join(' ') }; }
+      if (r.ok) { if (r.mjcf) writeFileSync(join(dir, k + '.xml'), r.mjcf); delete r.mjcf; writeFileSync(f, JSON.stringify(r)); }
+      ok({ ...r, ran: !!r.ok, ok: true, key: k, control: !!req.control }); }); p.stdin.end(JSON.stringify({ name, x3d, params })); });
+  }
+  if (req.op === 'usdjoints') {   // witness 26: the pendulums as a UsdPhysics twin (tools/usd_joints.py, pxr), read back by OpenUSD's physics parser, run in MuJoCo
+    if (!LIB.has(req.id)) throw new Error('not in the library: ' + req.id);
+    const name = LIB.get(req.id).name; if (!['wave-pendulum', 'chaos-fan'].includes(name)) return { ok: true, ran: false, error: 'no joints for ' + name };
+    const r25 = await usdOp({ op: 'scenelaws', id: req.id }); if (!r25.ran) return { ok: true, ran: false, error: 'witness 25 did not run: ' + r25.error };
+    const u = await usdOp({ op: 'usd', x3d: libDoc(req.id) }); if (!u.usdOk) return { ok: true, ran: false, error: 'x3d.nVidia refused the scene' };
+    let bodies, joints, g;
+    if (name === 'wave-pendulum') { g = r25.mj.g0; bodies = r25.pend.map((p) => ({ def: 'B' + p.i, mass: 1, com: [0, -p.L, 0], radius: 0.01, start_rot_z: p.A })); joints = r25.pend.map((p) => ({ name: 'J_B' + p.i, body0: null, body1: 'B' + p.i })); }
+    else { g = r25.g_implied; const n = r25.n; bodies = []; joints = [];
+      for (let i = 0; i < n; i++) { bodies.push({ def: 'U' + i, mass: 1, com: [0, -3, 0], radius: 0.01 }, { def: 'L' + i, mass: r25.mass_ratio, com: [0, -3, 0], radius: 0.01 }); joints.push({ name: 'J_U' + i, body0: null, body1: 'U' + i }, { name: 'J_L' + i, body0: 'U' + i, body1: 'L' + i }); } }
+    const spec = { g, bodies, joints, ...(req.control ? { pivot_shift: [0.05, 0, 0] } : {}) }, base = usdaBySha.get(u.sha), out = join(CACHE, 'usd', u.sha + (req.control ? '.corrupt' : '') + '.twin.usda');
+    const k = sha(JSON.stringify(spec) + u.sha + fileSha(join(ROOT, 'tools', 'usd_joints.py')) + fileSha(join(ROOT, 'tools', 'scene_laws.py'))), dir = join(CACHE, 'twin'), f = join(dir, k + '.json'); mkdirSync(dir, { recursive: true });
+    if (existsSync(f) && existsSync(out)) return { ...JSON.parse(readFileSync(f, 'utf8')), ran: true, ok: true, cache: 'hit' };
+    const runPy = (py, script, input, env) => new Promise((ok) => { const p = execFile(py, [script], { env: { ...process.env, ...env }, timeout: 240000, maxBuffer: 64e6 }, (err, o, e) => {
+      try { ok(JSON.parse(String(o).trim().split('\n').pop())); } catch { ok({ ok: false, error: (String(e) || String(err)).trim().split('\n').slice(-3).join(' ') }); } }); p.stdin.end(JSON.stringify(input)); });
+    if (existsSync(out)) rmSync(out);   // our own output from an earlier run: Sdf.Layer.CreateNew will not overwrite it
+    const parsed = await runPy(USDCFG.python, join(ROOT, 'tools', 'usd_joints.py'), { base, out, ...spec }, { PYTHONPATH: USDCFG.pxr });
+    if (!parsed.ok) return { ok: true, ran: false, error: 'pxr: ' + parsed.error };
+    const run = await runPy(MUJOCO_PY, join(ROOT, 'tools', 'scene_laws.py'), { name, x3d: libRaw(req.id), twin: parsed, ref: r25 }, {});
+    if (!run.ok) return { ok: true, ran: false, error: 'MuJoCo: ' + run.error };
+    const { bodies: _b, joints: _j, ...usd } = parsed;
+    const res = { name, control: !!req.control, sha: u.sha, twin: u.sha + (req.control ? '.corrupt' : '') + '.twin.usda', usd: { ...usd, bodyCount: Object.keys(_b).length, jointCount: _j.length }, run, ref: { agree_until: r25.mj && r25.mj.agree_until, lyap: r25.lyap, realign: r25.mj && r25.mj.realign_mujoco } };
+    writeFileSync(f, JSON.stringify(res)); return { ...res, ran: true, ok: true };
+  }
+  if (req.op === 'tensegrity') {   // witness 27: G20's six-strut tensegrity as a UsdPhysics twin (tools/usd_tensegrity.py, pxr), read back by OpenUSD's parser, run in MuJoCo
+    if (state.scene !== 'G20') return { ok: true, ran: false, error: 'the tensegrity lives in G20' };
+    const x3d = (await op({ op: 'x3d', raw: true })).x3d;
+    const u = await usdOp({ op: 'usd', x3d }); if (!u.usdOk) return { ok: true, ran: false, error: 'x3d.nVidia refused the scene' };
+    const spec = { g: 9.81, half_mass: 0.75, radius: 0.03, k_cable: 3000, tension: 60, k_strut: 2e5, damp: 8, ...(req.control ? { short: { cable: 0, by: 0.08 } } : {}) };
+    const base = usdaBySha.get(u.sha), tname = u.sha + (req.control ? '.corrupt' : '') + '.teg.usda', out = join(CACHE, 'usd', tname);
+    const k = sha(JSON.stringify(spec) + u.sha + fileSha(join(ROOT, 'tools', 'usd_tensegrity.py')) + fileSha(join(ROOT, 'tools', 'scene_laws.py'))), dir = join(CACHE, 'teg'), f = join(dir, k + '.json'); mkdirSync(dir, { recursive: true });
+    if (existsSync(f) && existsSync(out)) return { ...JSON.parse(readFileSync(f, 'utf8')), ran: true, ok: true, cache: 'hit' };
+    const runPy = (py, script, input, env) => new Promise((ok) => { const p = execFile(py, [script], { env: { ...process.env, ...env }, timeout: 240000, maxBuffer: 64e6 }, (err, o, e) => {
+      try { ok(JSON.parse(String(o).trim().split('\n').pop())); } catch { ok({ ok: false, error: (String(e) || String(err)).trim().split('\n').slice(-3).join(' ') }); } }); p.stdin.end(JSON.stringify(input)); });
+    if (existsSync(out)) rmSync(out);   // our own output from an earlier run: Sdf.Layer.CreateNew will not overwrite it
+    const parsed = await runPy(USDCFG.python, join(ROOT, 'tools', 'usd_tensegrity.py'), { base, out, ...spec }, { PYTHONPATH: USDCFG.pxr });
+    if (!parsed.ok) return { ok: true, ran: false, error: 'pxr: ' + parsed.error };
+    const run = await runPy(MUJOCO_PY, join(ROOT, 'tools', 'scene_laws.py'), { x3d: '', teg: parsed, control: !!req.control }, {});
+    if (!run.ok) return { ok: true, ran: false, error: 'MuJoCo: ' + run.error };
+    writeFileSync(join(dir, k + '.xml'), run.mjcf); delete run.mjcf;
+    const { bodies: _b, struts: _s, cables: _c, ...usd } = parsed;
+    const res = { control: !!req.control, spec, sha: u.sha, twin: tname, mjcf: '/api/mjcf27/' + k, usd: { ...usd, bodyCount: Object.keys(_b).length, prismatic: _s.length, distance: _c.length, drive: _s[0] && _s[0].drive, cable0: _c[0] && { max: _c[0].max, k: _c[0].k, c: _c[0].c } }, run };
+    writeFileSync(f, JSON.stringify(res)); return { ...res, ran: true, ok: true };
+  }
+  if (req.op === 'usd-render') {   // tile F: OpenUSD's own renderer (Hydra Storm, headless on Metal) draws x3d.nVidia's stage; saved under cache/storm
+    const f = usdaBySha.get(req.sha); if (!f) throw new Error('unknown usda ' + req.sha);
+    const dir = join(CACHE, 'storm', req.sha), j = join(dir, 'render.json');
+    if (existsSync(j)) return { ...JSON.parse(readFileSync(j, 'utf8')), sha: req.sha, cache: 'hit' };
+    return new Promise((ok) => execFile(USDCFG.python, [join(ROOT, 'tools', 'usd_render.py'), f, dir, '480'], { env: { ...process.env, PYTHONPATH: USDCFG.pxr }, timeout: 120000, maxBuffer: 4e6 }, (err, out, errout) => {
+      let r; try { r = JSON.parse(String(out).trim().split('\n').pop()); } catch { r = { ok: false, error: (String(errout) || String(err)).trim().split('\n').slice(-3).join(' ') }; }
+      r.at = Date.now(); r.via = 'UsdAppUtils.FrameRecorder (the engine inside usdrecord), Hydra Storm on Metal, pxr ' + (r.usd || '?') + ' from Blender';
+      if (r.ok) writeFileSync(j, JSON.stringify(r)); ok({ ...r, ok: true, rendered: !!r.ok, sha: req.sha });
+    }));
   }
   if (req.op === 'usdstage') {   // tile F's composed stage (tools/usd_stage.py): layer stack, prims, schemas, physics layer
     const base = usdaBySha.get(req.sha); if (!base) throw new Error('unknown usda ' + req.sha);
@@ -318,16 +447,17 @@ async function op0(req) {
   if (req.override != null && (typeof req.override !== 'object' || Array.isArray(req.override))) throw new Error('override must be an object');
   const sh = typeof req.scale_heights === 'number' && req.scale_heights > 0.5 && req.scale_heights < 2 ? req.scale_heights : null;
   if (req.op === 'splatformats') return splatFormats();
-  if (['usd', 'usdstage', 'roundtrip', 'conformance', 'packages', 'usdvalidate', 'package-check', 'preflight'].includes(req.op)) return usdOp(req);
+  if (['usd', 'usdstage', 'roundtrip', 'conformance', 'packages', 'usdvalidate', 'package-check', 'preflight', 'usd-render', 'mujoco', 'scenelaws', 'usdjoints', 'tensegrity'].includes(req.op)) return usdOp(req);
   if (/^muse-/.test(req.op)) return museOp(req);
   if (/^agent-|^tripwire$|^x3dom-census$|^tour-|^replay-/.test(req.op)) return agentOp(req);
   if (req.op === 'rust') { if (typeof req.x3d !== 'string' || req.x3d.length > 64e6) throw new Error('x3d text required'); return rustCensus(req.x3d); }
   if (req.op === 'library') return { sets: LIBRARY.sets, built: LIBRARY.built, scenes: LIBRARY.scenes };
-  if (req.op === 'lib-source') { if (!LIB.has(req.id)) throw new Error('not in the library: ' + req.id); return { id: req.id, x3d: libDoc(req.id) }; }
+  if (req.op === 'lib-source') { if (!LIB.has(req.id)) throw new Error('not in the library: ' + req.id); const x3d = libDoc(req.id), m = LIBX.get(req.id); return { id: req.id, x3d, polish: m.polish, macro: m.macro, pieces: { before: m.before, after: m.after } }; }
   if (req.op === 'build' && LIB.has(req.scene)) {
     // a library scene: live, Blender imports the file (x3d-blender-io's importer) and every later op goes to it as usual;
     // simulated, the authored file stands in, labelled as such (no Blender render, no round trip)
     state.scene = req.scene; simParams = null; agentPatch = null; state.params = [];
+    libDoc(req.scene);   // writes the expanded copy Blender's importer reads
     let imported = null; if (state.mode === 'live') imported = await call({ op: 'build', scene: req.scene }, 120000);
     emit('status', status()); return { scene: state.scene, params: [], imported, simulated: state.mode !== 'live' };
   }
@@ -409,7 +539,7 @@ async function bake() {
 }
 
 // ---------- the live agent (SPEC §9): snapshot -> ask -> validate -> apply; the page re-grades and reports back ----------
-const TITLES = { G1: 'phyllotaxis bloom', G2: 'spiral ribbon', G3: 'terrain + slope scatter', G4: 'drape (simulation zone)', G5: 'captured splats (Niantic SPZ samples)', G10: 'Pantheon interior (World Labs Marble splats)', G11: 'captured + procedural: a geometry-node bloom inside the Pantheon', G6: 'rockfall (Bullet rigid bodies)' };
+const TITLES = { G12: 'gyroid lattice (Volume Cube → Volume to Mesh)', G13: "seashell (Raup's model)", G14: 'torus knot (p, q)', G15: 'Chladni plate (sand gathers on the nodal lines)', G16: 'ripple tank (two-source interference)', G17: 'Lorenz attractor (Repeat Zone, RK2)', G18: 'Klein bottle (figure-8 immersion)', G19: 'tesseract (turning in 4D, projected)', G20: 'Fuller: geodesic truss + six-strut tensegrity', G21: 'harmonograph (four damped pendulums)', G22: 'supershape (Gielis superformula)', G23: 'orbital (spherical harmonic Y₄ᵐ)', G1: 'phyllotaxis bloom', G2: 'spiral ribbon', G3: 'terrain + slope scatter', G4: 'drape (simulation zone)', G5: 'captured splats (Niantic SPZ samples)', G10: 'Pantheon interior (World Labs Marble splats)', G11: 'captured + procedural: a geometry-node bloom inside the Pantheon', G6: 'rockfall (Bullet rigid bodies)' };
 let lastVerdicts = [];
 let agentPatch = null;   // { scene, ops }: the agent's x3d_patch, applied to every export of that scene until it is rebuilt
 async function applyChanges(changes, patch = []) {
@@ -507,7 +637,11 @@ function serve() {
       if (p === '/api/status') return send(200, { ...status(), cam: camFor(state.scene) });
       if (p === '/api/bridge/manifest') return send(200, bridgeManifest());
       if (p === '/api/bridge/scene.x3d') { if (!bridgeScene) return send(404, 'no scene yet', 'text/plain'); r.writeHead(200, { 'content-type': 'model/x3d+xml; charset=utf-8' }); return r.end(bridgeScene.x3d); }
-      if (p.startsWith('/api/usdlayer/')) { const n = p.slice(14); if (!/^[0-9a-f]{64}(\.corrupt)?\.(stage\.usda|physics\.usda|splats\.usdc)$/.test(n) || !existsSync(join(CACHE, 'usd', n))) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': n.endsWith('.usdc') ? 'application/octet-stream' : 'text/plain; charset=utf-8' }); return r.end(readFileSync(join(CACHE, 'usd', n))); }
+      if (p.startsWith('/api/usdlayer/')) { const n = p.slice(14); if (!/^[0-9a-f]{64}(\.corrupt)?\.(stage\.usda|physics\.usda|splats\.usdc|twin\.usda|teg\.usda)$/.test(n) || !existsSync(join(CACHE, 'usd', n))) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': n.endsWith('.usdc') ? 'application/octet-stream' : 'text/plain; charset=utf-8' }); return r.end(readFileSync(join(CACHE, 'usd', n))); }
+      if (p.startsWith('/api/storm/')) { const m = p.match(/^\/api\/storm\/([0-9a-f]{64})\/(storm-(?:three-quarter|front|top|motion)\.png)$/); if (!m || !existsSync(join(CACHE, 'storm', m[1], m[2]))) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=3600' }); return r.end(readFileSync(join(CACHE, 'storm', m[1], m[2]))); }
+      if (p.startsWith('/api/mjcf27/')) { const n = p.slice(12); if (!/^[0-9a-f]{64}$/.test(n) || !existsSync(join(CACHE, 'teg', n + '.xml'))) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': 'text/xml; charset=utf-8', 'content-disposition': 'inline; filename="tensegrity.mjcf.xml"' }); return r.end(readFileSync(join(CACHE, 'teg', n + '.xml'))); }
+      if (p.startsWith('/api/mjcf25/')) { const n = p.slice(12); if (!/^[0-9a-f]{64}$/.test(n) || !existsSync(join(CACHE, 'scenelaws', n + '.xml'))) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': 'text/xml; charset=utf-8', 'content-disposition': 'inline; filename="pendulums.mjcf.xml"' }); return r.end(readFileSync(join(CACHE, 'scenelaws', n + '.xml'))); }
+      if (p.startsWith('/api/mjcf/')) { const n = p.slice(10); if (!/^[0-9a-f]{64}$/.test(n) || !existsSync(join(CACHE, 'mujoco', n + '.xml'))) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': 'text/xml; charset=utf-8', 'content-disposition': 'inline; filename="scene.mjcf.xml"' }); return r.end(readFileSync(join(CACHE, 'mujoco', n + '.xml'))); }
       if (p.startsWith('/api/usda/')) { const f = usdaBySha.get(p.slice(10)); if (!f) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'inline; filename="scene.usda"' }); return r.end(readFileSync(f)); }
       if (p === '/api/cmd' && q.method === 'POST') {
         let body = ''; for await (const c of q) body += c;

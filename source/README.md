@@ -445,3 +445,46 @@ Not done: baked presets for G7–G9, so in simulated mode (Blender down) they ca
 
 G11 after this round: 9/9 witnesses, 12/12 controls caught (the referee's own tally). Not rerun this round: the
 other scenes and the library sweep.
+
+## Physics graded by law, physics you can play, and the muse's first idea built (2026-12-06)
+
+- **Witness 21, physics laws in the exported keys (G6).** A least-squares fit of ÿ = g − c·ẏ over 137 free-flight
+  samples recovers g = 9.8061 m/s² (document 9.81, 0.04%) and drag c = 0.1277/s, against −ln(1 − 0.12) = 0.1278/s:
+  Bullet damps per second, and the exported `linearDampingFactor` means exactly that. System energy Σm(½v² + gh) never
+  rises above release; 0.01% is still kinetic at 4 s; orientation keys turn at most 69.2° apart.
+- **What it found, and what was fixed.** (1) Six of twelve G6 stones were spawned inside each other; Bullet's penetration
+  recovery kicked them apart at the first step (about 248 J from nowhere, one stone leaving upward at 1.4 m/s). The
+  stones are now rejection-sampled (bounding spheres clear by 2 cm). (2) The every-2nd-frame bake let a 7.5 kg stone turn
+  118–130° between keys, within 50° of slerp's wagon-wheel limit; the bake is now every frame (97 keys).
+  The bake's own comment had claimed "far below 180 degrees"; nobody had measured it.
+- **Witness 22 and the play button (tile B, G6).** Physics, keyframed animation and the mouse in one X3D event graph:
+  a TimeSensor-driven sweep plus a PlaneSensor drag feed a Script PD controller (2 Hz, ζ = 1, velocity fed forward) that
+  moves a dynamic RigidBody paddle only through `forces` and `torques`; a wireframe ghost shows its target. Drag the
+  paddle; Shift-drag orbits. Tracking: 4.2 cm RMS (stones hitting it included); a 0.6 m mouse offset moves it 0.60 m.
+  Along the way, measured: without feedforward the paddle lagged 0.275 m, the textbook PD ramp error 2ζv/ω; with one
+  inertia for all axes the upright torque gave ω·Δt ≈ 1.2 about the long axis and the explicit step diverged (62 km).
+  X_ITE hands a Script the same SFVec3f object every event: store a copy.
+- **15x (x3d.accret AC-0001, kept, now built).** X_ITE and x3d.wgpu from one camera, compared by structure: G11
+  correlation 0.84 and 62/256 hash bits apart; a Box in place of the splats gives −0.10 and 137 bits (caught). Built as a
+  cross-engine check instead of the muse's checked-in reference hash, which would break on camera, DPR or version.
+
+G6: 12/12 witnesses, 15/15 controls caught. G11: 9/9 witnesses (controls run before this round's changes to G11's
+splat rows: 15xc caught). Not rerun: the other scenes and the library sweep.
+
+## The vortex: a compute shader graded by Stokes, Kelvin and Liouville (2026-12-06)
+
+Tile E's **vortex** button opens a WebGPU compute-shader twister (`page/vortex.mjs`) and grades it (witness 23).
+The flow is a Lamb–Oseen swirl with an axial updraft, u_θ = Γ/(2πr)(1 − e^(−r²/r_c²)), w = W e^(−r²/r_c²): any steady
+axisymmetric field of r alone is an exact steady Euler solution (pressure balances the centripetal term; Du/Dt is a
+gradient), so Kelvin's circulation theorem and Liouville's theorem hold exactly. The shader integrates (RK4, f32):
+
+- an 8,192-point **material loop**, the white curve, which the swirl and updraft wind into a helix (stretched 4.5× in 3 s);
+- 1,024 **probes**, each carrying its flow-map Jacobian J through the variational equation dJ/dt = (∇u)J with ∇u written
+  out analytically, so det J is measured, not finite-differenced;
+- 131,072 tracers for the eye (not graded), sepia at the floor and full colour up the funnel.
+
+On Apple Metal-3: **Stokes** ∮u·dl = 1.234793 against ∬ω dA = 1.234793 (1.4e-7; an independent check of the
+circulation instrument); **Kelvin** |ΔΓ/Γ| = 1.2e-8; **Liouville** max |det J − 1| = 8.5e-6. Controls: **forward Euler**
+breaks them (2.4e-3, 0.43); a **compressible** radial inflow breaks Liouville whatever the integrator (0.59).
+Along the way: WGSL has no comma-separated `let`, `loop` is a keyword, and a vertex stage cannot read `read_write`
+storage (the render pass gets its own read-only binding).

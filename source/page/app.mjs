@@ -8,11 +8,17 @@ import * as MORPH from './morph.mjs';
 import * as TOUR from './tour.mjs';
 import { LOOK } from './look.mjs';
 import { renderUsd } from './usdpanel.mjs';
+import * as XE from './xengine.mjs';
+import { renderPlab, benchUI, setPhysics, drawWorlds, drawUsd } from './plab.mjs';
+import * as SL from './scenelaws.mjs';
 import { physicsCard } from './physics.mjs';
 import { decodeSpz, fillXiteSplats } from './spz.mjs';
 import { wgpuHud } from './hud.mjs';
 import { pipeline, preflightBoard, packageBadge } from './dock.mjs';
 import { initMuse } from './muse.mjs';
+import * as LAWS from './laws.mjs';
+import { paddleDoc } from './paddle.mjs';
+import { makeVortex, viewMatrix } from './vortex.mjs';
 import { splatMesh } from './splats3.mjs';
 import { viewOnly, pngPixels, probePixels as probeOn, compare, grade, colourSwap } from './honesty.mjs';
 
@@ -44,7 +50,8 @@ S.varied = (() => { try { return localStorage.getItem('bz-angles') !== 'shared';
 const view = (k) => { const v = VIEWS[k]; if (!S.varied || !v) return CAM; return { ...CAM, yaw: CAM.yaw + v.dyaw, pitch: Math.max(-1.2, Math.min(1.5, CAM.pitch + v.dpitch)) }; };
 function orbitOn(el) {
   let d = null;
-  el.addEventListener('pointerdown', (e) => { d = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); e.preventDefault(); }, true);
+  el.addEventListener('pointerdown', (e) => { if (el.dataset.play === 'on' && !e.shiftKey) return;   // play: the X3D sensors get the pointer; Shift orbits
+    d = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); e.preventDefault(); }, true);
   el.addEventListener('pointermove', (e) => { if (!d) return; CAM.yaw -= (e.clientX - d.x) * 0.008; CAM.pitch = Math.max(-1.2, Math.min(1.45, CAM.pitch + (e.clientY - d.y) * 0.008)); d = { x: e.clientX, y: e.clientY }; CAM.v++; e.stopPropagation(); }, true);
   el.addEventListener('pointerup', () => { d = null; }, true);
   el.addEventListener('wheel', (e) => { CAM.dist = Math.max(1.5, Math.min(30, CAM.dist * Math.exp(e.deltaY * 0.001))); CAM.v++; e.preventDefault(); e.stopPropagation(); }, { passive: false, capture: true });
@@ -148,7 +155,7 @@ const THREEJS = {
     for (const m of morphs) { const a = MORPH.attach(THREE, b.root, m); if (a) { clips.push(a.clip); undo.push(a.undo); } }
     this.morphs = { found: morphs.length, attached: clips.length };
     const tc = trs.length ? MORPH.trsClip(THREE, b.root, trs) : { clip: null, tracks: 0, missing: 0 };
-    if (tc.clip) clips.push(tc.clip); this.trs = { found: trs.length, tracks: tc.tracks, missing: tc.missing };
+    clips.push(...(tc.clips || (tc.clip ? [tc.clip] : []))); this.trs = { found: trs.length, tracks: tc.tracks, missing: tc.missing };
     try { return await new GLTFExporter().parseAsync(b.root, { binary: true, onlyVisible: false, animations: clips }); }
     finally { for (const [o, u, auto] of kept) { o.userData = u; o.matrixAutoUpdate = auto; } for (const u of undo) u(); for (const ts of held) ts.enabled = true; for (const [m, p] of lifted) p.add(m); }
   },
@@ -170,6 +177,10 @@ const BAB = {
     try { this.res = await B.SceneLoader.ImportMeshAsync('', '', url, this.scene, null, '.glb'); } finally { URL.revokeObjectURL(url); }
     // the exported DirectionalLight: X3D intensity 1 and the direction the exporter wrote (its Transform turns local -Z)
     const sun = (this.sun = new B.DirectionalLight('sun', this.sunDir || new B.Vector3(-0.4, -1, -0.3), this.scene)); sun.intensity = 1;
+    // the sky: glTF has no background, so take the X3D Background's first skyColor (sRGB) as Babylon's clear colour
+    // (space scenes were drawn on Babylon's grey default)
+    const sky = (_xml || S.doc || '').match(/<Background\b[^>]*\sskyColor="\s*([\d.eE+-]+)[\s,]+([\d.eE+-]+)[\s,]+([\d.eE+-]+)/);
+    if (sky) this.scene.clearColor = new B.Color4(+sky[1], +sky[2], +sky[3], 1);
     // the loader starts only the first group by default: run every clip (drape weights, stone channels) looped, from 0
     for (const g of this.res.animationGroups || []) { g.stop(); g.start(true, 1, g.from, g.to); }
     // the glTF bridge carries no splats; Babylon reads the SPZ itself. Its loader flips y for display (scaling 1 -1 1); the
@@ -226,7 +237,9 @@ S.engines = { XITE, BAB, THREEJS, WGPU }; S.CAM = CAM; LOOK.bind(BAB, WGPU);
 
 // ---------- Blender tile: params, graph mirror, its own render ----------
 function drawGraph(g) {
-  const svg = $('graph'); if (!g || !g.nodes) return; const L = M2.columnLayout(g), W = L.cols * 132 + 10, H = L.rows * 34 + 10;
+  const svg = $('graph'); if (!g || !g.nodes) return;
+  if (!g.nodes.length) { svg.replaceChildren(); svg.setAttribute('viewBox', '0 0 10 10'); svg.setAttribute('width', 0); svg.setAttribute('height', 0); return; }   // a library scene has no node tree (was: viewBox -Infinity)
+  const L = M2.columnLayout(g), W = L.cols * 132 + 10, H = L.rows * 34 + 10;
   svg.setAttribute('viewBox', `-5 -5 ${W} ${H}`); svg.setAttribute('width', Math.round(W * 0.9)); svg.setAttribute('height', Math.round(H * 0.9));   // natural size; the panel scrolls
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   let h = ''; for (const l of g.links) { const a = L.pos.get(l.from), b = L.pos.get(l.to); if (!a || !b) continue; const ax = a.x + 120, ay = a.y + 13, bx = b.x, by = b.y + 13; h += `<path d="M${ax},${ay} C${ax + 8},${ay} ${bx - 8},${by} ${bx},${by}"/>`; }
@@ -263,7 +276,7 @@ async function loadAll(xml) {
 const isLib = (sid = S.status && S.status.scene) => typeof sid === 'string' && sid.startsWith('L:');
 export async function refresh() {
   const r = await exportDoc(); S.doc = r.x3d; S.census = r.census; S.orig = null;
-  if (isLib()) { S.orig = (await api({ op: 'lib-source', id: S.status.scene })).x3d; S.census.library = S.status.scene; libCard(); }
+  if (isLib()) { const ls = await api({ op: 'lib-source', id: S.status.scene }); S.orig = ls.x3d; S.libMeta = ls; S.census.library = S.status.scene; libCard(); }
   else $('lib-card').hidden = true;
   // a library scene's engines draw Blender's re-export (the round trip) unless the viewer picks the authored file
   const drawn = isLib() && S.libSource === 'authored' ? S.orig : r.x3d;
@@ -292,10 +305,17 @@ async function usdLane() {
   const lost = (r.lost || []).length;
   $('usd-sum').innerHTML = `<b>x3d.nVidia</b> wrote ${esc(Object.entries(t.types).map(([k, v]) => `${v} ${k}`).join(', '))}; time-sampled attributes <b>${t.timeSampled}</b>, instanceable prims <b>${t.instanceable}</b>; report: animated ${typeof r.animated === 'object' && r.animated ? Object.keys(r.animated).length : (r.animated || 0)}, lights ${r.lights}, materials ${r.materials}, <span class="lost">lost ${lost}${lost ? ': ' + esc(r.lost.slice(0, 3).map((x) => (typeof x === 'string' ? x : x.what || x.route || JSON.stringify(x))).join('; ')) : ''}</span>.
     Before translating, the hub ${esc(changed)}. Conformance pack: <b>${conf.tally.pass}/${conf.cases}</b> pass (${esc(conf.receipt)}). <a href="/api/usda/${u.sha}" target="_blank">open .usda</a>`;
+  if (u.heal && u.heal.rounds.length) {   // x3d.nVidia refused, and the hub healed what it refused (hub/usd.mjs)
+    const hd = document.createElement('div'); hd.className = 'heal';
+    hd.innerHTML = `<b>x3d.nVidia refused ${u.heal.rounds.length}×; healed ${u.heal.healed ? '✓' : '✗'}${u.heal.exact ? ' (every change exact)' : ''}</b>` + u.heal.rounds.map((q) => `<div class="hr ${esc(q.kind || 'none')}"><i>${esc(q.kind || 'no healer')}</i> “${esc(q.refusal)}” → ${esc(q.what)}</div>`).join('') + (u.heal.sidecar && u.heal.sidecar.length ? `<div class="hr moved">sidecar: ${u.heal.sidecar.length} kept beside the stage</div>` : '');
+    $('usd-sum').append(hd);
+  }
   $('tF').querySelector('.dot').className = 'dot ' + (lost ? 'near' : 'ok');
   // the composed stage, read with pxr: x3d.nVidia's layer, plus a UsdPhysics layer when the X3D has RigidBodyPhysics
   S.stage = null; $('usd-body').textContent = 'composing the stage with pxr…';
-  try { S.stage = await api({ op: 'usdstage', sha: u.sha, x3d: S.doc }); S.usdUi = S.usdUi || {}; S.usdUi.sha = u.sha; S.usdUi.x3d = S.doc; S.usdUi.usd = u; renderUsd($('usd'), S.stage, S.usdUi); }
+  S.usdUi = S.usdUi || {}; S.usdUi.storm = null;
+  api({ op: 'usd-render', sha: u.sha }).then((r) => { if (S.usdUi.sha === u.sha) { S.usdUi.storm = r; S.usdUi.redraw && S.usdUi.redraw(); } }).catch((e) => { S.usdUi.storm = { rendered: false, error: e.message }; });
+  try { S.stage = await api({ op: 'usdstage', sha: u.sha, x3d: S.doc }); S.usdUi.sha = u.sha; S.usdUi.x3d = S.doc; S.usdUi.usd = u; renderUsd($('usd'), S.stage, S.usdUi); }
   catch (e) { $('usd-body').textContent = 'stage: ' + e.message; }
   if (S.stage && S.stage.physics) $('usd-meta').textContent += ` · +UsdPhysics layer (${S.stage.physics.x3d.bodies.length} bodies)`;
   if (S.stage && S.stage.splats) $('usd-meta').textContent += ` · +splat layer (${S.stage.splats.rows.reduce((a, r) => a + (r.count || 0), 0).toLocaleString()} splats)`;
@@ -394,10 +414,12 @@ const Referee = (window.Referee = {
       const ms = (S.status.params.find((p) => p.name === 'Max Slope') || {}).value, w = M2.slopeWitness(S.doc, ms);
       this.add({ name: '3 · Field bake (slope rule)', pass: w.ok, verdict: w.ok ? 'AGREE' : 'FAR', detail: `${w.rocks} rocks re-checked against the exported terrain (${w.faces} faces): worst |dz| ${w.worstDz.toExponential(1)}, slope margin ≥ ${w.minMargin.toFixed(3)} (rule: face normal.z ≥ cos ${ms}°, Newell normal of each exported face); off surface ${w.off}, too steep ${w.steep}, outside ${w.miss}` });
     }
-    if (c0.behaviour && c0.behaviour.rocks) await this.rigid(c0.behaviour);
+    if (c0.behaviour && c0.behaviour.rocks) { await this.rigid(c0.behaviour); this.physicsLaws(c0.behaviour, false); await this.mujoco(c0.behaviour, false); await this.paddle(c0.behaviour, false); }
     else if (c0.behaviour) await this.behaviour(S.doc, false);
     await this.rust(S.doc, false);
     if (c0.library) await this.roundTrip(S.orig, S.doc, c0.library);
+    if (c0.library) { await this.sceneLaws(c0.library, false); await this.usdTwin(c0.library, false); }
+    else if (SL.LAW_SCENES.has(sid)) { await this.sceneLaws(sid, false); if (sid === 'G20') await this.tensegrity(false); }
     S.results.push({ when: Date.now(), scene: sid, rows: this.rows.filter((r) => !r.control).map((r) => [r.name, r.verdict]) });
   },
   // 17 (library scenes): what survives X3D -> Blender (x3d-blender-io importer) -> X3D (its exporter). Both documents go
@@ -441,6 +463,16 @@ const Referee = (window.Referee = {
     this.add({ name: '15b · Placement', pass: j.placeOk, verdict: j.placeOk ? 'AGREE' : 'FAR', detail: j.place.map((x) => `${x.name}: |x3d.wgpu world centre − Blender's| ${x.d.toExponential(1)}`).join('; ') + " (centre = per-axis median of all splats through the capture's Transform; tolerance 1e-3)" });
     const add = l - base;
     this.add({ name: '15g · x3d.wgpu draws it (GPU pixels)', pass: add >= 0.15, verdict: add >= 0.15 ? 'AGREE' : 'FAR', detail: `tile E, 256 px: ${(l * 100).toFixed(1)}% of pixels lit` + (mixed ? `, the splats add ${(add * 100).toFixed(1)} points${baseTxt} (needs ≥ 15)` : ' (needs ≥ 15%)') });
+    // 15x (x3d.accret AC-0001, kept by the user; ROADMAP #2): X_ITE draws the capture the way x3d.wgpu does. Two independent
+    // chains (JS SPZ decoder + X_ITE's splat shader vs Rust decoder + WebGPU), one camera (Blender's, CAM), compared by
+    // structure, not brightness: a 256-bit difference hash of each frame and the correlation of their 32x32 luminance.
+    // Control 15xc puts a Box where the splats were, in X_ITE only: the two must stop agreeing.
+    const agree = async () => { XITE.cv = -1; XITE.cam(); await raf2(); await sleep(500); WGPU.gradeCam(); WGPU.v.frame(0); return structural(xiteCanvas(), $('wgpu')); };
+    const xa = await agree(), xok = xa.corr >= 0.5 && xa.ham <= 96;
+    this.add({ name: '15x · X_ITE draws it like x3d.wgpu (structure)', pass: xok, verdict: xok ? 'AGREE' : 'FAR', detail: `same camera, two decoders and two renderers: luminance correlation ${xa.corr.toFixed(2)} (needs ≥ 0.5), difference hash ${xa.ham}/256 bits apart (needs ≤ 96; unrelated frames sit near 128); mean luminance X_ITE ${xa.meanA.toFixed(0)}, x3d.wgpu ${xa.meanB.toFixed(0)} (brightness not graded)` });
+    { const boxDoc = S.doc.replace(/<GaussianSplats [^>]*\/>/, "<Shape><Box size='8 8 8'/><Appearance><Material diffuseColor='0.7 0.6 0.5'/></Appearance></Shape>");
+      await XITE.load(boxDoc); const b = await agree(); await XITE.load(S.doc); await agree(); const caught = !(b.corr >= 0.5 && b.ham <= 96);
+      this.add({ control: true, name: '15xc · a Box where the splats were (X_ITE only)', pass: caught, verdict: caught ? 'caught' : 'MISSED', detail: `correlation ${b.corr.toFixed(2)}, hash ${b.ham}/256 apart (must fail ≥ 0.5 and ≤ 96)` }); }
     // failing controls, each on a corrupted copy of the document, then the real one back
     const ctl = async (name, bad, test) => { if (bad === S.doc) return this.add({ control: true, name, pass: false, verdict: 'MISSED', detail: 'the corruption found nothing to change' }); await WGPU.load(bad); await raf2(); const r = test(); await WGPU.load(S.doc); await raf2(); this.add({ control: true, name, pass: r.caught, verdict: r.caught ? 'caught' : 'MISSED', detail: r.detail }); };
     const a = caps[0], other = a.spz === 'hornedlizard.spz' ? 'racoonfamily.spz' : 'hornedlizard.spz';
@@ -526,6 +558,98 @@ const Referee = (window.Referee = {
       x = x.replace(new RegExp(`\\s*<ROUTE fromNode="${n}"[^>]*/>`, 'g'), '');   // the drawn ramp already carries its pose
     }
     return x;
+  },
+  /** Witness 22: the G6 paddle (page/paddle.mjs) is a dynamic body moved only by its PD Script's forces. With no hand on
+   *  it, the paddle must track the keyframed sweep (RMS of |paddle − ghost| after a 1 s settle); then a 0.6 m "mouse"
+   *  offset is sent into the Script's set_drag and the paddle must move by it. Control 22c: stiffness 0 (hz 0). */
+  async paddle(b, control) {
+    if (!XITE.b) return;
+    const name = control ? '22c · controller without stiffness (hz 0)' : '22 · Physics + animation + mouse (PD Script, X_ITE)';
+    try {
+      await XITE.load(paddleDoc(this.live(true, b), b, control ? { hz: 0 } : {}));
+      const P = XITE.scene.getNamedNode('PADDLE_T'), Gh = XITE.scene.getNamedNode('GHOST_T'), pd = XITE.scene.getNamedNode('PADDLE_PD');
+      const at = () => [P.translation.x - Gh.translation.x, P.translation.y - Gh.translation.y, P.translation.z - Gh.translation.z];
+      await sleep(1000); const e = []; for (let k = 0; k < 30; k++) { await sleep(100); e.push(Math.hypot(...at())); }
+      const rms = Math.sqrt(e.reduce((a, x) => a + x * x, 0) / e.length), worst = Math.max(...e);
+      const x0 = P.translation.x; pd.set_drag = new X3D.SFVec3f(0.6, 0, 0); await sleep(1200); const moved = P.translation.x - x0; pd.set_drag = new X3D.SFVec3f(0, 0, 0);
+      const ok = rms <= 0.08 && Math.abs(moved - 0.6) <= 0.15;
+      const detail = `30 samples over 3 s of the keyframed sweep: |paddle − target| RMS ${(rms * 100).toFixed(1)} cm, worst ${(worst * 100).toFixed(1)} cm (needs RMS ≤ 8 cm; stones hitting it count against it); a 0.6 m mouse offset sent to set_drag moved it ${moved.toFixed(2)} m in 1.2 s (needs 0.6 ± 0.15). The paddle is a dynamic RigidBody: only the Script's forces move it`;
+      if (control) this.add({ control: true, name, pass: !ok, verdict: ok ? 'MISSED' : 'caught', detail: detail + ' (must be caught)' });
+      else this.add({ name, pass: ok, verdict: ok ? 'AGREE' : 'FAR', detail });
+    } catch (err) { this.add({ control, name, pass: false, verdict: 'ERROR', detail: String(err.message || err).slice(0, 200) }); }
+    await XITE.load(S.doc);
+  },
+  /** Witness 23 (page/vortex.mjs): a WebGPU compute shader integrates a material loop and Jacobian-carrying probes through
+   *  a Lamb–Oseen swirl with updraft, an exact steady Euler solution. Stokes (∮u·dl = ∬ω dA at t = 0), Kelvin (∮u·dl
+   *  constant) and Liouville (det J = 1) must hold to 1e-4. Controls: forward Euler; a compressible radial inflow. */
+  async vortex(vx) {
+    const r = await vx.run(), e = await vx.run({ euler: true }), d = await vx.run({ div: 0.15 });
+    const ok = (q) => q.kelvin <= 1e-4 && q.liouville <= 1e-4 && (q.stokes === null || q.stokes <= 1e-4);
+    const say = (q) => `${q.nLoop.toLocaleString()}-point material loop and ${q.nProbe} probes, ${q.steps} steps of ${(q.dt * 1000).toFixed(2)} ms (${q.T} s) on the GPU (${q.adapter || 'WebGPU'}, ${Math.round(q.ms)} ms): ` + (q.stokes !== null ? `Stokes ∮u·dl ${q.g0.toFixed(6)} vs ∬ω dA ${q.flux.toFixed(6)} (${q.stokes.toExponential(1)}); ` : '') + `Kelvin |ΔΓ/Γ| ${q.kelvin.toExponential(1)} with the loop stretched ${q.stretch.toFixed(1)}×; Liouville max |det J − 1| ${q.liouville.toExponential(1)} (J carried by the variational equation, analytic ∇u)`;
+    this.add({ name: '23 · Compute-shader vortex: Stokes, Kelvin, Liouville (RK4)', pass: ok(r), verdict: ok(r) ? 'AGREE 3/3' : 'FAR', detail: say(r) + ' (each needs ≤ 1e-4)' });
+    this.add({ control: true, name: '23c · forward Euler instead of RK4', pass: !ok(e), verdict: ok(e) ? 'MISSED' : 'caught', detail: say(e) + ' (must break)' });
+    this.add({ control: true, name: '23d · compressible field (radial inflow 0.15/s)', pass: !ok(d), verdict: ok(d) ? 'MISSED' : 'caught', detail: say(d) + ' (Liouville must break whatever the integrator)' });
+    return r;
+  },
+  /** Witness 21 (page/laws.mjs): the exported trajectories obey physics. Controls 21ac/21bc/21dc each break one law. */
+  physicsLaws(b, control) {
+    const say = (q) => `free flight (${q.a.samples} samples, ÿ = g − c·ẏ least squares): g ${q.a.g.toFixed(4)} vs ${q.G.toFixed(2)} in the document (${(q.a.rel * 100).toFixed(2)}%), drag c ${q.a.c.toFixed(4)}/s${q.a.cWant ? ` vs −ln(1 − ${q.damp}) = ${q.a.cWant.toFixed(4)}/s, Bullet's per-second damping (${(q.a.cRel * 100).toFixed(1)}%)` : ''}; system energy Σm(½v² + gh) at most ${(q.b.worst * 100).toFixed(2)}% of the released energy above release (key ${q.b.at}); ${(q.c.left * 100).toFixed(2)}% of it still kinetic at the end; widest turn between orientation keys ${q.d.step.toFixed(1)}° (limit 90°, slerp's short way round fails at 180°)`;
+    if (control) {
+      for (const [name, doc, part] of [['21ac · gravity doubled in the keys', LAWS.doubleG(S.doc, b.rocks), 'a'], ['21bc · one stone lifted 1 m above its release', LAWS.lift(S.doc, b.rocks[3]), 'b'], ['21dc · one orientation key turned 200°', LAWS.spin(S.doc, b.rocks[5]), 'd']]) {
+        const q = LAWS.laws(doc, b.rocks, b.cycle); this.add({ control: true, name, pass: !q[part].ok, verdict: q[part].ok ? 'MISSED' : 'caught', detail: say(q) + ' (must be caught)' });
+      }
+      return;
+    }
+    const q = LAWS.laws(S.doc, b.rocks, b.cycle);
+    this.add({ name: '21 · Physics laws in the exported keys', pass: q.ok, verdict: q.ok ? 'AGREE 4/4' : 'FAR ' + ['a', 'b', 'c', 'd'].filter((k) => !q[k].ok).join(''), detail: say(q) });
+  },
+  async mujoco(b, control) {   // witness 24: the same document in MuJoCo (tools/x3d_mujoco.py) against Bullet's keys
+    const doc = control ? S.doc.replace(/(<RigidBodyCollection\b[^>]*gravity=")([^"]*)"/, (m, h, g) => h + g.split(/\s+/).map((v) => +v * 2).join(' ') + '"') : S.doc;
+    const keys = (S.doc.match(/<PositionInterpolator DEF="PI_[^"]*" key="([^"]*)"/) || [, ''])[1].trim().split(/\s+/).length;
+    const bt = LAWS.tracks(S.doc, b.rocks).filter((t) => !t.missing), target = control ? null : [0, 1, 2].map((j) => bt.reduce((a, t) => a + t.pos[t.pos.length - 1][j], 0) / bt.length);   // Bullet's pile centroid: MuJoCo solves for the friction that lands there
+    let mj; try { mj = await api({ op: 'mujoco', x3d: doc, seconds: b.cycle, keys, target }); } catch (e) { return this.add({ control, name: control ? '24c · MuJoCo given gravity doubled' : '24 · Bullet vs MuJoCo', pass: false, verdict: 'ERROR', detail: e.message }); }
+    if (!mj.ran) return this.add({ control, name: control ? '24c · MuJoCo given gravity doubled' : '24 · Bullet vs MuJoCo', pass: false, verdict: 'ERROR', detail: 'MuJoCo did not run: ' + mj.error });
+    const r = XE.compare(S.doc, b.rocks, b.cycle, mj);
+    if (control) return this.add({ control: true, name: '24c · MuJoCo given gravity doubled', pass: !r.a.ok, verdict: r.a.ok ? 'MISSED' : 'caught', detail: `pre-contact flights now differ by ${(r.a.pre * 1000).toFixed(1)} mm (limit 5 mm) (must be caught)` });
+    S.xengine = { r, mj }; const ok = r.a.ok && r.b.ok && r.c.ok, q = r.b.q;
+    this.add({ name: '24 · Bullet vs MuJoCo, same X3D', pass: ok, verdict: ok ? 'AGREE 3/3' : 'FAR ' + ['a', 'b', 'c'].filter((k) => !r[k].ok).join(''),
+      detail: `${mj.engine} ran the document (${r.stones} stones, ${mj.integrator}, dt ${(mj.dt * 1000).toFixed(2)} ms, ${mj.ms} ms; MJCF at /api/mjcf/${mj.key}). `
+        + `a: before contact the two flights differ by at most ${(r.a.pre * 1000).toFixed(2)} mm (${r.a.preWho}; limit 5 mm); first contact times differ by a median ${(r.a.dContact * 1000).toFixed(0)} ms. `
+        + `b: MuJoCo's keys, graded by witness 21's own code: g ${q.a.g.toFixed(4)}, drag ${q.a.c.toFixed(4)}/s${q.a.cWant ? ` vs ${q.a.cWant.toFixed(4)}` : ''}, energy over release ${(q.b.worst * 100).toFixed(2)}%, turn ${q.d.step.toFixed(1)}°; ${(q.c.left * 100).toFixed(1)}% still kinetic at the end. `
+        + `c: pile centroids ${(r.c.dc * 100).toFixed(1)} cm apart; MuJoCo's own centroid moves ${(r.c.chaos * 100).toFixed(1)} cm when every stone starts 1 µm elsewhere (allowed ${(r.c.allow * 100).toFixed(0)} cm). `
+        + (r.c.muEq ? `Attribution: the pile moves ${r.c.dxdmu.toFixed(1)} m per unit of friction near μ = ${r.c.mu.toFixed(4)}; MuJoCo, solving by secant (${(mj.mu_solve && mj.mu_solve.steps.length) || 0} runs, residual ${mj.mu_solve ? (Math.abs(mj.mu_solve.residual) * 100).toFixed(1) : '?'} cm), puts its pile where Bullet's ended at μ ≈ ${r.c.muEq.toFixed(3)} instead of the document's ${r.c.mu.toFixed(4)} (${((r.c.muEq / r.c.mu - 1) * 100).toFixed(0)}%): the engines read frictionCoefficients differently, and nothing else measured comes close (inertia model, cone, no-slip, restitution: 0.1–0.4 m). ` : '')
+        + (r.meet ? `MuJoCo's own 1 µm chaos reaches 1 cm at t = ${r.meet.toFixed(2)} s (λ ≈ ${r.lyap ? r.lyap.toFixed(1) : '?'} /s): after that no single stone can be compared between engines. ` : '')
+        + `Not mapped: ${mj.loss.map((l) => l.field).join(', ')} (see the MJCF header notes).` });
+    const box = $('xe-chart'); if (box) { box.textContent = ''; box.append(XE.chart(r)); }
+    S.refRows = this.rows; renderPlab(S);
+  },
+  async sceneLaws(id, control) {   // witness 25: the physics the scene's description claims, from its authored keys (page/scenelaws.mjs)
+    const name = id.split('/').pop(), box = $('plab-scene'); if (!SL.LAW_SCENES.has(name)) { if (box && !control) box.hidden = true; return; }
+    const CTL = { G20: 'the dome\'s colours swapped warm ↔ cool', G15: 'the sand never moves', G19: 'the shadow stretched 5 % in x', G16: 'one half of the tank 30 % taller', G21: 'the x pendulums lose their friction', 'galton-board': 'half the balls land two bins right', 'hopf-fibration': 'one fibre pulled 9 m away', 'wave-pendulum': 'pendulum 30 three percent slow', 'chaos-fan': 'the way back misses by 0.01 rad', 'domino-galaxy': 'every other domino 0.36 s late', 'life-on-a-torus': 'one live cell killed for a generation', 'rubik-engine': 'one cubie stops half way through a turn', 'kinetic-ocean': 'one column swings half as high again', 'seven-shell-firework': 'every other spark falls half as fast again', 'fourier-scribe': 'one arm turns 10 % off its harmonic' };
+    let r; try { r = await api({ op: 'scenelaws', id, control }); } catch (e) { return this.add({ control, name: control ? '25c · scene physics, broken on purpose' : '25 · Physics the scene claims', pass: false, verdict: 'ERROR', detail: e.message }); }
+    if (!r.ran) return this.add({ control, name: control ? '25c · scene physics, broken on purpose' : '25 · Physics the scene claims', pass: false, verdict: 'ERROR', detail: r.error || 'did not run' });
+    const g = SL.grade(r);
+    if (control) { const caught = !g.pass; this.add({ control: true, name: '25c · scene physics, broken on purpose', pass: caught, verdict: caught ? 'caught' : 'MISSED', detail: `${CTL[name]}: graded ${g.verdict} (must be caught). ${g.detail}` }); S.lawsCtl = { what: CTL[name], caught, verdict: g.verdict }; if (S.laws && box) SL.panel(box, name, S.laws, S.lawsCtl); return; }
+    S.laws = r; S.lawsCtl = null;
+    this.add({ name: '25 · Physics the scene claims', pass: g.pass, verdict: g.verdict, detail: g.detail + (g.finding ? ' Finding: ' + g.finding : '') + ` (${r.ms} ms${r.cache === 'hit' ? ', cached' : ''})` });
+    if (box) SL.panel(box, name, r, null);
+  },
+  async usdTwin(id, control) {   // witness 26: the pendulums as a UsdPhysics twin, read back by OpenUSD's parser, run in MuJoCo
+    const name = id.split('/').pop(), box = $('plab-scene'); if (!SL.TWIN_SCENES.has(name)) return;
+    const label = control ? '26c · UsdPhysics twin, one pivot moved 5 cm' : '26 · UsdPhysics twin → OpenUSD parser → MuJoCo';
+    let r; try { r = await api({ op: 'usdjoints', id, control }); } catch (e) { return this.add({ control, name: label, pass: false, verdict: 'ERROR', detail: e.message }); }
+    if (!r.ran) return this.add({ control, name: label, pass: false, verdict: 'ERROR', detail: r.error || 'did not run' });
+    const g = SL.gradeTwin(r);
+    if (control) { const caught = !g.pass; S.twinCtl = { caught, verdict: g.verdict }; this.add({ control: true, name: label, pass: caught, verdict: caught ? 'caught' : 'MISSED', detail: `graded ${g.verdict} (must be caught). ${g.detail}` }); if (S.twin && box) SL.twinPanel(box, S.twin, S.twinCtl); return; }
+    S.twin = r; this.add({ name: label, pass: g.pass, verdict: g.verdict, detail: g.detail }); if (box) SL.twinPanel(box, r, null);
+  },
+  async tensegrity(control) {   // witness 27: G20's tensegrity as a UsdPhysics twin, read back by OpenUSD's parser, run in MuJoCo
+    const box = $('plab-scene'), label = control ? '27c · tensegrity twin, one cable 8 % short' : '27 · Tensegrity: UsdPhysics twin → OpenUSD parser → MuJoCo';
+    let r; try { r = await api({ op: 'tensegrity', control }); } catch (e) { return this.add({ control, name: label, pass: false, verdict: 'ERROR', detail: e.message }); }
+    if (!r.ran) return this.add({ control, name: label, pass: false, verdict: 'ERROR', detail: r.error || 'did not run' });
+    const g = SL.gradeTeg(r);
+    if (control) { const caught = !g.pass; S.tegCtl = { caught, verdict: g.verdict }; this.add({ control: true, name: label, pass: caught, verdict: caught ? 'caught' : 'MISSED', detail: `graded ${g.verdict} (must be caught). Nodes drift ${r.run.hold.drift_mm.toFixed(1)} mm without gravity.` }); if (S.teg && box) SL.tegPanel(box, S.teg, S.tegCtl); return; }
+    S.teg = r; this.add({ name: label, pass: g.pass, verdict: g.verdict, detail: g.detail }); if (box) SL.tegPanel(box, r, null);
   },
   async rigidLive(b) {
     if (!XITE.b) return;
@@ -685,7 +809,7 @@ const Referee = (window.Referee = {
   },
   async controls() {  // each must FAIL; a control that passes is a broken witness
     // keep the controls that run alongside their witnesses (4gc, 12ac, 12gc, 15ac/bc/gc) and the agent's (7c, 8c); redo the rest
-    this.rows = this.rows.filter((r) => !r.control || /^([78]|4g|12[abg]|15[abg])c /.test(r.name)); const sid = S.status.scene;
+    this.rows = this.rows.filter((r) => !r.control || /^([78]|4g|12[abg]|15[abgx])c /.test(r.name)); const sid = S.status.scene;
     await this.c1();
     if (S.census.instances > 0) {
       const dr = await exportDoc({ drop: 1 }); S.countCensus = dr.census; await loadAll(dr.x3d); const n = dr.census.instances, c = this.counts(n), caught = c.every((x) => x.count !== n);
@@ -701,6 +825,9 @@ const Referee = (window.Referee = {
     let bad = S.doc.replace(/coordIndex="(\d+)/, 'coordIndex="x$1');
     if (bad === S.doc) this.add({ control: true, name: '6c · malformed coordIndex', pass: true, verdict: 'SKIP', detail: 'not applicable: this document has no coordIndex to corrupt (G5 is splats only). Not counted.' });
     else await this.rust(bad, true); await this.usdRoundTrip(true); await this.usdValidate(true); await this.physicsBridge(true); await this.splatBridge(true); await this.packageCheck(true);
+    if (S.census.behaviour && S.census.behaviour.rocks) { this.physicsLaws(S.census.behaviour, true); await this.mujoco(S.census.behaviour, true); await this.paddle(S.census.behaviour, true); }
+    if (S.census.library) { await this.sceneLaws(S.census.library, true); await this.usdTwin(S.census.library, true); }
+    else if (SL.LAW_SCENES.has(S.status.scene)) { await this.sceneLaws(S.status.scene, true); if (S.status.scene === 'G20') await this.tensegrity(true); }
     if (S.m4) { await S.m4.control7(); await S.m4.witness8(); }
   },
 });
@@ -709,6 +836,15 @@ const Referee = (window.Referee = {
 // ---------- frames for Cosmos and the x3dom ribbon: a short orbit, JPEG 256 px. x3d.wgpu first; X_ITE if wgpu gives blank frames ----------
 const raf2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 function grab(src) { const c = new OffscreenCanvas(256, 256), g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256); const s = Math.min(src.width, src.height); g.drawImage(src, (src.width - s) / 2, (src.height - s) / 2, s, s, 0, 0, 256, 256); const d = g.getImageData(0, 0, 256, 256).data; let lit = 0; for (let i = 0; i < d.length; i += 64) lit += d[i] + d[i + 1] + d[i + 2] > 30; return { c, lit: lit / (d.length / 64) }; }
+const xiteCanvas = () => ($('xite').shadowRoot ? $('xite').shadowRoot.querySelector('canvas') : $('xite').querySelector('canvas'));
+/** Two frames compared by structure: centre squares, a 16x16 difference hash (256 bits) and 32x32 luminance correlation. */
+function structural(a, b) {
+  const small = (src, n) => { const c = new OffscreenCanvas(n, n), g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, n, n); const s = Math.min(src.width, src.height); g.drawImage(src, (src.width - s) / 2, (src.height - s) / 2, s, s, 0, 0, n, n); const d = g.getImageData(0, 0, n, n).data, o = new Float32Array(n * n); for (let i = 0; i < o.length; i++) o[i] = 0.2126 * d[4 * i] + 0.7152 * d[4 * i + 1] + 0.0722 * d[4 * i + 2]; return o; };
+  const hash = (src) => { const d = small(src, 17), h = []; for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) h.push(d[y * 17 + x] > d[y * 17 + x + 1]); return h; };
+  const ha = hash(a), hb = hash(b), A = small(a, 32), B = small(b, 32), mean = (v) => v.reduce((x, y) => x + y, 0) / v.length, ma = mean(A), mb = mean(B);
+  let sab = 0, saa = 0, sbb = 0; for (let i = 0; i < A.length; i++) { const x = A[i] - ma, y = B[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+  return { ham: ha.reduce((k, v, i) => k + (v !== hb[i]), 0), corr: saa && sbb ? sab / Math.sqrt(saa * sbb) : 0, meanA: ma, meanB: mb };
+}
 const toUrl = async (c) => { const b = await c.convertToBlob({ type: 'image/jpeg', quality: 0.82 }); return await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b); }); };
 async function frames(n, prefer) {
   const xiteCanvas = () => ($('xite').shadowRoot ? $('xite').shadowRoot.querySelector('canvas') : $('xite').querySelector('canvas'));
@@ -747,15 +883,62 @@ async function main() {
   $('scene-sel').onchange = async (e) => { $('verdict').textContent = 'referee: building ' + e.target.value + '…'; Referee.rows = []; Referee.draw(); await api({ op: 'build', scene: e.target.value }); drawGraph(await api({ op: 'graph' })); await refresh(); };
   setupOverlays();
   es.addEventListener('muse', () => dispatchEvent(new Event('bz-muse')));
+  { // tile E: the compute-shader vortex (page/vortex.mjs). Opening it grades it (witness 23 and two controls)
+    const h = $('tE').querySelector('h2'), vb = document.createElement('button'); vb.className = 'tab'; vb.textContent = 'vortex'; vb.title = 'a WebGPU compute-shader vortex graded against Stokes, Kelvin and Liouville'; h.insertBefore(vb, h.querySelector('.grow'));
+    let vx = null, live = null; const cv = document.createElement('canvas'); cv.className = 'vortex'; cv.hidden = true; $('tE').append(cv);
+    const note = document.createElement('div'); note.className = 'vnote'; note.hidden = true; $('tE').append(note);
+    vb.onclick = async () => {
+      if (live) { live.stop(); live = null; cv.hidden = note.hidden = true; vb.classList.remove('on'); return; }
+      vb.classList.add('on'); cv.hidden = note.hidden = false; note.textContent = 'compiling the compute shader…';
+      try {
+        vx ||= await makeVortex();
+        const host = $('wgpu'); cv.style.left = host.offsetLeft + 'px'; cv.style.top = host.offsetTop + 'px'; cv.style.width = host.clientWidth + 'px'; cv.style.height = host.clientHeight + 'px';
+        live = vx.show(cv, (asp) => viewMatrix(CAM, asp));
+        note.textContent = `grading: Stokes, Kelvin, Liouville on the GPU…`;
+        const r = await Referee.vortex(vx); Referee.draw && Referee.draw();
+        note.textContent = `Lamb–Oseen swirl + updraft, an exact steady Euler flow · ${live.particles.toLocaleString()} particles, RK4 in a WGSL compute shader · white: a material loop · witness 23: Γ drift ${r.kelvin.toExponential(1)}, |det J − 1| ≤ ${r.liouville.toExponential(1)}, Stokes ${r.stokes.toExponential(1)} · drag any tile to orbit`;
+      } catch (err) { note.textContent = 'vortex: ' + err.message; }
+    };
+  }
+  { // G6 play: tile B runs the live physics with the paddle; drag it, Shift-drag orbits (page/paddle.mjs)
+    const h = $('tB').querySelector('h2'), pb = document.createElement('button'); pb.className = 'tab'; pb.textContent = 'play'; pb.title = 'G6: live physics in X_ITE with a PD-driven paddle. Drag the paddle; Shift-drag orbits'; h.insertBefore(pb, h.querySelector('.grow'));
+    const sync = () => { const b = S.census && S.census.behaviour; pb.hidden = !(b && b.rocks); };
+    addEventListener('bz-status', sync); setInterval(sync, 3000); sync();
+    pb.onclick = async () => { const on = $('xite').dataset.play !== 'on', b = S.census.behaviour; $('xite').dataset.play = on ? 'on' : 'off'; pb.classList.toggle('on', on); pb.textContent = on ? 'stop' : 'play'; await XITE.load(on ? paddleDoc(Referee.live(true, b), b) : S.doc); $('fB').textContent = on ? 'X_ITE play: live RigidBodyPhysics (ammo.js), keyframed sweep + your drag through a PD Script. Shift-drag orbits.' : ''; };
+  }
   initMuse({ api, $ });
   await libraryMenu();
+  renderPlab(S);
+  // the bench: slider -> X3D fields -> MuJoCo run -> X_ITE replays MuJoCo's keys; the same numbers shown as MJCF and UsdPhysics
+  const bench = S.bench = { mu: 0.3, g: 9.81, e: 0.09 };
+  benchUI($('plab-bench'), bench, async (st) => {
+    drawWorlds(st); const b = S.census && S.census.behaviour, out = $('pk-out');
+    if (!b || !b.rocks) { out.textContent = 'the bench runs on G6 (rigid bodies): pick it in the scene menu'; return; }
+    out.textContent = `MuJoCo: μ ${st.mu}, g ${st.g}, e ${st.e}…`;
+    const doc = setPhysics(S.doc, st), keys = (S.doc.match(/<PositionInterpolator DEF="PI_[^"]*" key="([^"]*)"/) || [, ''])[1].trim().split(/\s+/).length;
+    try {
+      const usdJob = S.usd && S.usd.usdOk ? (async () => {   // the NVIDIA hook: the same values into the stage's UsdPhysics layer, by pxr
+        const stage = await api({ op: 'usdstage', sha: S.usd.sha, x3d: doc }), phys = (stage.layers || []).find((l) => /\.physics\.usda$/.test(l.name));
+        const [text, pkg] = await Promise.all([phys ? fetch('/api/usdlayer/' + phys.name).then((r) => r.text()) : '', api({ op: 'package-check', sha: S.usd.sha, x3d: doc }).catch(() => null)]);
+        drawUsd(st, stage, text, pkg);
+      })().catch((e) => { const u = $('pk-usd'); if (u) u.textContent = 'UsdPhysics: ' + e.message; }) : null;
+      const mj = await api({ op: 'mujoco', x3d: doc, seconds: b.cycle, keys, quick: true }); if (!mj.ran) throw new Error(mj.error || 'MuJoCo did not run');
+      const shown = XE.mujocoDoc(doc, mj); await XITE.load(shown); XITE.cam && XITE.cam();
+      const q = LAWS.laws(shown, b.rocks, b.cycle), c = mj.centroid;
+      out.textContent = `MuJoCo ${mj.ms} ms${mj.cache === 'hit' ? ' (cached)' : ''}: pile centre x ${c[0].toFixed(2)} m, height ${c[1].toFixed(2)} m; the keys recover g = ${q.a.g.toFixed(3)} (set ${st.g}), energy never above release: ${q.b.ok ? 'yes' : 'NO'}. Tile B now replays MuJoCo's run.`;
+      await usdJob;
+    } catch (e) { out.textContent = 'bench: ' + e.message; }
+  });
+  $('plab-run').onclick = async () => { const b = S.census && S.census.behaviour; if (!b || !b.rocks) { $('xe-chart').textContent = 'the Physics lab runs on G6 (rigid bodies): pick it in the scene menu'; return; } Referee.physicsLaws(b, false); await Referee.mujoco(b, false); };
   S.m4 = M4.init({ api, refresh, Referee, S, frames });
   S.tour = TOUR.init({ api, refresh, Referee, S, drawGraph, $ });
   window.BZ.ready = true;
   await S.m4.witness8();
 }
 // ---------- the library: 84 authored X3D scenes in the scene menu, each routed through Blender ----------
-S.libSource = (() => { try { return localStorage.getItem('bz-libsrc') || 'blender'; } catch (e) { return 'blender'; } })();
+// library scenes default to the authored file (the Director look): Blender's re-export merges their clocks and drops
+// ColorInterpolators (megacity: TimeSensor 63 -> 1, ColorInterpolator 8 -> 0, witness 17). One click shows the re-export.
+S.libSource = (() => { try { return localStorage.getItem('bz-libsrc2') || 'authored'; } catch (e) { return 'authored'; } })();
 async function libraryMenu() {
   const lib = await api({ op: 'library' }).catch(() => null); if (!lib || !lib.scenes.length) return; S.library = lib;
   const sel = $('scene-sel'), first = document.createElement('optgroup'); first.label = 'Blender showcases (geometry nodes)';
@@ -772,9 +955,11 @@ function libCard() {
   const h = document.createElement('b'); h.textContent = q.title; const d = document.createElement('p'); d.textContent = q.description || '';
   const c = document.createElement('p'); c.className = 'lib-census'; c.textContent = `${S.library.sets[q.set]} · ${(q.bytes / 1024).toFixed(0)} KiB · ${q.defs} DEFs · ${q.routes} ROUTEs · ${q.types} node types: ` + Object.entries(q.census).map(([k, v]) => `${k} ${v}`).join(', ');
   const sw = document.createElement('div'); sw.className = 'lib-src';
-  for (const [v, t] of [['blender', "engines draw Blender's re-export"], ['authored', 'engines draw the authored file']]) { const b = document.createElement('button'); b.textContent = t; b.className = S.libSource === v ? 'on' : ''; b.onclick = async () => { S.libSource = v; try { localStorage.setItem('bz-libsrc', v); } catch (e) { /* per visit */ } Referee.rows = []; await refresh(); }; sw.append(b); }
+  for (const [v, t] of [['blender', "engines draw Blender's re-export"], ['authored', 'engines draw the authored file']]) { const b = document.createElement('button'); b.textContent = t; b.className = S.libSource === v ? 'on' : ''; b.onclick = async () => { S.libSource = v; try { localStorage.setItem('bz-libsrc2', v); } catch (e) { /* per visit */ } Referee.rows = []; await refresh(); }; sw.append(b); }
   const how = document.createElement('p'); how.className = 'lib-how'; how.textContent = S.status.mode === 'live' ? 'Blender imported this file with x3d-blender-io and exported it again; witness 17 lists what survived.' : 'Blender is not connected: the authored file is shown as written.';
-  card.append(h, d, c, sw, how);
+  const pm = S.libMeta || {}, extra = document.createElement('p'); extra.className = 'lib-how';
+  extra.textContent = (pm.macro ? `Director shorthand expanded: ${pm.pieces.before} → ${pm.pieces.after} Shapes. ` : '') + (pm.polish ? `Presentation layer (hub/polish.mjs, DEF POLISH_*; the authored file is unchanged): ${pm.polish.join('; ')}.` : '');
+  card.append(h, d, c, sw, how, extra);
 }
 // three.js walk (tile D) and x3d.wgpu capabilities (tile E): overlays on their tiles
 let tracker = null;

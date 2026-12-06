@@ -91,8 +91,10 @@ const attr = (tag, name) => (tag.match(new RegExp(`\\s${name}="([^"]*)"`)) || []
 /** Every Position/OrientationInterpolator whose value_changed reaches a Transform's set_translation/set_rotation. */
 export function trsIn(xml) {
   const out = [];
-  for (const r of xml.matchAll(/<ROUTE fromNode="([^"]+)" fromField="value_changed" toNode="([^"]+)" toField="set_(translation|rotation)"\s*\/>/g)) {
-    const [, from, to, field] = r, kind = field === 'translation' ? 'Position' : 'Orientation';
+  // both spellings are X3D: the exporter writes set_rotation, the Polys Director (the library) writes rotation, and its
+  // scenes also animate scale (2026-12-06: the authored library played nothing in Babylon until this read both)
+  for (const r of xml.matchAll(/<ROUTE fromNode="([^"]+)" fromField="value_changed" toNode="([^"]+)" toField="(?:set_)?(translation|rotation|scale)"\s*\/>/g)) {
+    const [, from, to, field] = r, kind = field === 'rotation' ? 'Orientation' : 'Position';
     const tag = (xml.match(new RegExp(`<${kind}Interpolator DEF="${from}"[^>]*>`)) || [])[0]; if (!tag) continue;
     const key = nums(attr(tag, 'key')), kv = nums(attr(tag, 'keyValue')), w = kind === 'Position' ? 3 : 4;
     if (!key.length || kv.length !== key.length * w) continue;
@@ -118,14 +120,21 @@ export function quats(kv) {
 
 /** One clip ('rigid') holding a track per interpolator whose target Transform exists in `root` under its DEF name. */
 export function trsClip(THREE, root, list) {
-  const tracks = [], names = new Set(); root.traverse((o) => o.name && names.add(o.name));
-  let cycle = 1, missing = 0;
+  // one clip per TimeSensor, each as long as its own cycle: a single clip looping at the longest cycle would hold every
+  // faster animation still until the slowest wrapped (the library's scenes run dozens of clocks). The busiest clock's clip
+  // keeps the name 'rigid' (G6's replay controls look for it).
+  const names = new Set(); root.traverse((o) => o.name && names.add(o.name));
+  const by = new Map(); let missing = 0, n = 0;
   for (const m of list) {
     if (!names.has(m.to)) { missing++; continue; }
-    const times = m.key.map((t) => t * m.cycle); cycle = Math.max(cycle, m.cycle);
-    tracks.push(m.field === 'translation' ? new THREE.VectorKeyframeTrack(m.to + '.position', times, m.kv) : new THREE.QuaternionKeyframeTrack(m.to + '.quaternion', times, quats(m.kv)));
+    const k = m.ts || '_', g = by.get(k) || { cycle: m.cycle, tracks: [] }; by.set(k, g);
+    const times = m.key.map((t) => t * m.cycle);
+    g.tracks.push(m.field === 'rotation' ? new THREE.QuaternionKeyframeTrack(m.to + '.quaternion', times, quats(m.kv)) : new THREE.VectorKeyframeTrack(m.to + (m.field === 'scale' ? '.scale' : '.position'), times, m.kv));
+    n++;
   }
-  return { clip: tracks.length ? new THREE.AnimationClip('rigid', cycle, tracks) : null, tracks: tracks.length, missing };
+  const groups = [...by.entries()].sort((a, b) => b[1].tracks.length - a[1].tracks.length);
+  const clips = groups.map(([k, g], i) => new THREE.AnimationClip(i ? 'rigid_' + k : 'rigid', g.cycle, g.tracks));
+  return { clip: clips[0] || null, clips, tracks: n, missing };
 }
 
 /** Babylon: each named node's local translation and rotation at `fraction` of the 'rigid' group (null when absent). */

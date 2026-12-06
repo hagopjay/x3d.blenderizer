@@ -91,10 +91,14 @@ def export(cam, drop_instances=0, color_override=None, triangulate=False, scale_
     return doc, census
 
 
+ANIMATED = ("G4_", "G15_", "G19_")   # G7 (Life) also has a Simulation Zone, but it makes instances, not a fixed mesh to sample
+
+
 def _sim_object():
-    # G4's drape only: G7 (Life) also has a Simulation Zone, but it makes instances, not a fixed mesh to sample
-    return next((o for o in bpy.context.scene.objects if o.type == "MESH" and o.name.startswith("G4_") and any(
-        m.type == "NODES" and m.node_group and any(n.bl_idname == "GeometryNodeSimulationInput" for n in m.node_group.nodes)
+    # a mesh whose node tree moves with time (a Simulation Zone, or Scene Time) and keeps its point count: G4's drape,
+    # G15's sand, G19's turning tesseract
+    return next((o for o in bpy.context.scene.objects if o.type == "MESH" and o.name.startswith(ANIMATED) and any(
+        m.type == "NODES" and m.node_group and any(n.bl_idname in ("GeometryNodeSimulationInput", "GeometryNodeInputSceneTime") for n in m.node_group.nodes)
         for m in o.modifiers)), None)
 
 
@@ -128,15 +132,21 @@ def _bake_simulation(doc, ob):
     # the exporter writes its points in its own order (not Blender's vertex order): match the first frame's positions
     # to the exported points and put every key in the exporter's order, or the animation scrambles the mesh
     exported = [float(t) for t in pts.group(1).split()]
-    slot = {}
+    # nearest exported point within 0.1 mm, each used once (2026-12-06: matching on values rounded to 4 decimals failed
+    # whenever a coordinate sat on a rounding boundary, which a 10k-point mesh always has somewhere)
+    from mathutils import kdtree
+    kd = kdtree.KDTree(n)
     for j in range(n):
-        slot.setdefault(tuple(round(c, 4) for c in exported[3 * j:3 * j + 3]), []).append(j)
-    order = [None] * n   # order[doc_index] = blender_vertex_index
+        kd.insert(exported[3 * j:3 * j + 3], j)
+    kd.balance()
+    order, used = [None] * n, [False] * n   # order[doc_index] = blender_vertex_index
     for v in range(n):
-        key = tuple(round(c, 4) for c in keys[0][3 * v:3 * v + 3])
-        if not slot.get(key):
-            raise RuntimeError("vertex %d of %s has no exported point at its first-frame position" % (v, ob.name))
-        order[slot[key].pop()] = v
+        p = keys[0][3 * v:3 * v + 3]
+        hit = next((j for _, j, d in kd.find_n(p, 8) if not used[j] and d < 1e-4), None)
+        if hit is None:
+            raise RuntimeError("vertex %d of %s has no exported point within 0.1 mm of its first-frame position" % (v, ob.name))
+        used[hit] = True
+        order[hit] = v
     keys = [[k[3 * order[j] + c] for j in range(n) for c in range(3)] for k in keys]
     doc = doc[:i] + '<Coordinate DEF="CO_%s"' % ob.name + doc[i + len("<Coordinate"):]
     span = (frames[-1] - frames[0]) / sc.render.fps
@@ -208,8 +218,9 @@ def _captures(doc, ob):
     return doc, out
 
 
-RIGID_STEP = 2   # frames 1, 3, ... 97: 49 keys; fraction 0.5 is key 24 = frame 49. Every 2nd frame keeps a tumbling
-                 # stone's turn between keys far below 180 degrees, so slerp never takes the long way round.
+RIGID_STEP = 1   # frames 1, 2, ... 97: 97 keys; fraction 0.5 is key 48 = frame 49. Witness 21d (2026-12-06) measured the
+                 # old every-2nd-frame bake: G6_Rock_01 (7.5 kg) tumbled 118-130 degrees between keys, within 50 degrees of the
+                 # 180 at which slerp takes the short way round and the replay spins backwards. Every frame halves it.
 
 
 def _rigid_bodies():
@@ -217,6 +228,29 @@ def _rigid_bodies():
     if sc.rigidbody_world is None:
         return []
     return sorted((o for o in sc.objects if o.rigid_body and o.rigid_body.type == "ACTIVE"), key=lambda o: o.name)
+
+
+def _fill_empty_collidables(doc):
+    """x3d-blender-io writes a rigid body's collidable from the object's BASE mesh, so a body whose geometry comes from a
+    node tree (G6_Ramp) arrives as an empty IndexedFaceSet: every engine that runs the document has nothing to collide
+    with. Found 2026-12-06 by the X3D -> MuJoCo converter (tools/x3d_mujoco.py), which refused the empty mesh. Here the
+    evaluated mesh, in the object's own frame (the RigidBody's position/orientation already place it), fills it in."""
+    import re
+    dg = bpy.context.evaluated_depsgraph_get()
+    pat = re.compile(r'(<RigidBody DEF="([^"]+)"[^>]*>\s*<CollidableShape[^>]*>\s*<Shape[^>]*>\s*<IndexedFaceSet[^>]*?)coordIndex=""(>\s*<Coordinate )point=""')
+    def fill(m):
+        ob = bpy.data.objects.get(m.group(2))
+        if ob is None:
+            return m.group(0)
+        ev = ob.evaluated_get(dg)
+        me = ev.to_mesh()
+        try:
+            idx = " ".join(" ".join(str(v) for v in p.vertices) + " -1" for p in me.polygons)
+            pts = ", ".join(V(v.co) for v in me.vertices)
+        finally:
+            ev.to_mesh_clear()
+        return '%scoordIndex="%s"%spoint="%s"' % (m.group(1), idx, m.group(3), pts)
+    return pat.sub(fill, doc)
 
 
 def _bake_rigid(doc, rocks):
@@ -265,6 +299,7 @@ def _bake_rigid(doc, rocks):
     if missing:
         raise RuntimeError("no exported Transform for %s" % ", ".join(missing))
     doc = doc.replace("</Scene>", "".join(parts) + "  </Scene>", 1)
+    doc = _fill_empty_collidables(doc)
     # the exporter's own RigidBodyCollection would make an engine with physics (X_ITE) simulate again and fight the
     # replay over the same Transforms: switched off here, labelled; the live variant (X_ITE) keeps it on
     doc = re.sub(r'<RigidBodyCollection (DEF="[^"]*")', r'<!-- link: enabled="false" so every engine replays the Blender run; see the live variant -->\n    <RigidBodyCollection \1 enabled="false"', doc, count=1)

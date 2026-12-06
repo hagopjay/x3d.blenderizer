@@ -7,11 +7,17 @@ export function viewOnly(xml) { return xml.replace(/<NavigationInfo([^>]*)type='
 export async function pngPixels(b64, w = 256, h = 256) { const img = await createImageBitmap(await (await fetch('data:image/png;base64,' + b64)).blob()); const c = new OffscreenCanvas(w, h), g = c.getContext('2d'); g.drawImage(img, 0, 0, w, h); return g.getImageData(0, 0, w, h).data; }
 
 export function unlitProbe(xml) {  // the exporter-honesty view: each material's own colour, no lighting, black sky
-  return viewOnly(xml).replace(/<ROUTE[^>]*\/>/g, '').replace(/<PhysicalMaterial([^>]*?)baseColor="([^"]*)"[^>]*?\/>/g, (m, a, c) => `<UnlitMaterial${a.replace(/\s(metallic|roughness)="[^"]*"/g, '')}emissiveColor="${c}"/>`)
+  // the clocks are cut (ROUTEs from TimeSensors and Scripts), the interpolators' own ROUTEs kept: probePixels then sets every
+  // interpolator to fraction 0, so X_ITE draws the first frame, as Blender's shot does. (Until 2026-12-06 every ROUTE was
+  // stripped, so animated scenes were compared at their rest pose against Blender's frame 1: megacity and living-reef
+  // went FAR on the poses of their cars and fish, not on any colour.)
+  const clocks = new Set([...xml.matchAll(/<(?:TimeSensor|Script)\b[^>]*\sDEF="([^"]+)"/g)].map((m) => m[1]));
+  return viewOnly(xml).replace(/<ROUTE[^>]*\/>/g, (r) => (clocks.has((r.match(/fromNode="([^"]+)"/) || [])[1]) ? '' : r)).replace(/<PhysicalMaterial([^>]*?)baseColor="([^"]*)"[^>]*?\/>/g, (m, a, c) => `<UnlitMaterial${a.replace(/\s(metallic|roughness)="[^"]*"/g, '')}emissiveColor="${c}"/>`)
     // classic Material (the library's scenes): its diffuseColor is the colour Blender holds; keep DEF and transparency only
     .replace(/<Material\b([^>]*?)\/>/g, (m, a) => { const g = (n) => (a.match(new RegExp(`\\s${n}="([^"]*)"`)) || [])[1]; const def = g('DEF'), t = g('transparency');
       return `<UnlitMaterial${def ? ` DEF="${def}"` : ''} emissiveColor="${g('diffuseColor') || '0.8 0.8 0.8'}"${t ? ` transparency="${t}"` : ''}/>`; })
-    .replace(/<Background[^>]*\/>/, '<Background skyColor="0 0 0"/>');
+    .replace(/<Background[^>]*\/>/, '<Background skyColor="0 0 0"/>')
+    .replace(/<Fog\b[^>]*\/>/g, '').replace(/<Shape DEF="POLISH_STARS">[\s\S]*?<\/Shape>/, '');   // presentation only (hub/polish.mjs): no Fog in the unlit probe, and Blender's shot draws no points
 }
 
 /** X_ITE (browser `b` on x3d-canvas `el`) draws the unlit probe; returns its 256×256 RGBA pixels. */
@@ -20,6 +26,8 @@ export async function probePixels(b, el, xml) {
   // PhysicalMaterial values are linear; classic Material values are sRGB. Both are drawn unlit below, so say which here.
   b.setBrowserOption('Antialiased', false); b.setBrowserOption('ColorSpace', /<PhysicalMaterial\b/.test(xml) ? 'LINEAR' : 'SRGB');
   const s = await b.createX3DFromString(unlitProbe(xml)); await b.replaceWorld(s);
+  const sc = b.currentScene;
+  for (const [, def] of xml.matchAll(/<\w*Interpolator\b[^>]*\sDEF="([^"]+)"/g)) { try { sc.getNamedNode(def).set_fraction = 0; } catch (e) { /* not in this scene */ } }
   for (let i = 0; i < 4; i++) await b.nextFrame();
   const src = el.shadowRoot ? el.shadowRoot.querySelector('canvas') : el.querySelector('canvas');
   const c = new OffscreenCanvas(256, 256), g = c.getContext('2d'); g.drawImage(src, 0, 0, 256, 256); return g.getImageData(0, 0, 256, 256).data;

@@ -80,7 +80,7 @@ def export(cam, drop_instances=0, color_override=None, triangulate=False, scale_
         doc, census["behaviour"] = _bake_simulation(doc, sim)
     if rocks:
         doc, census["behaviour"] = _bake_rigid(doc, rocks)
-    cap = next((bpy.data.objects.get(n) for n in ("G5_Captures", "G10_Pantheon") if bpy.data.objects.get(n) and n in sc.objects), None)
+    cap = next((bpy.data.objects.get(n) for n in ("G5_Captures", "G10_Pantheon", "G11_Pantheon") if bpy.data.objects.get(n) and n in sc.objects), None)
     if cap:
         doc, census["splats"] = _captures(doc, cap)
     if scale_heights:  # failing control for witness 3: every terrain height scaled after Blender placed the rocks

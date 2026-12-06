@@ -10,6 +10,8 @@ import { LOOK } from './look.mjs';
 import { renderUsd } from './usdpanel.mjs';
 import { physicsCard } from './physics.mjs';
 import { decodeSpz, fillXiteSplats } from './spz.mjs';
+import { wgpuHud } from './hud.mjs';
+import { splatMesh } from './splats3.mjs';
 import { viewOnly, pngPixels, probePixels as probeOn, compare, grade, colourSwap } from './honesty.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -58,11 +60,26 @@ async function spzBytes(name) {
   if (!SPZ.bytes.has(name)) { const r = await fetch('/splat/' + name); if (!r.ok) throw new Error('hub has no ' + name); SPZ.bytes.set(name, new Uint8Array(await r.arrayBuffer())); }
   return SPZ.bytes.get(name);
 }
+// the DEF of the Transform that directly holds a GaussianSplats node, read from the document's nesting
+function hostDef(xml, def) {
+  const at = xml.indexOf(`<GaussianSplats DEF="${def}"`); if (at < 0) return null;
+  const stack = []; for (const m of xml.slice(0, at).matchAll(/<(\/?)Transform\b([^>]*?)(\/?)>/g)) { if (m[1]) stack.pop(); else if (!m[3]) stack.push((m[2].match(/DEF="([^"]+)"/) || [])[1] || null); }
+  return stack.length ? stack[stack.length - 1] : null;
+}
 async function spzCloud(name) { if (!SPZ.clouds.has(name)) SPZ.clouds.set(name, await decodeSpz(await spzBytes(name))); return SPZ.clouds.get(name); }
 
 const XITE = {
   name: 'X_ITE', tile: 'tB', foot: 'fB',
-  async init() { this.b = xiteBrowser($('xite')); this.b.setBrowserOption('Antialiased', true); orbitOn($('xite')); },
+  async init() {
+    this.b = xiteBrowser($('xite'));
+    // X_ITE's defaults are for phones: ContentScale 1 renders at CSS pixels (half resolution on a Retina screen) and
+    // spheres, cones and textures at MEDIUM. The reference tile draws at the screen's own density, HIGH quality, 8x MSAA,
+    // with order-independent transparency. Tone mapping stays NONE: tile B is the colour reference against Blender.
+    for (const [k, v] of [['Antialiased', true], ['ContentScale', -1], ['Multisampling', 8], ['PrimitiveQuality', 'HIGH'], ['TextureQuality', 'HIGH'], ['OrderIndependentTransparency', true]]) {
+      try { this.b.setBrowserOption(k, v); } catch (e) { console.warn('X_ITE option', k, e); }
+    }
+    orbitOn($('xite'));
+  },
   async load(xml) {
     const s = await this.b.createX3DFromString(viewOnly(xml)); await this.b.replaceWorld(s); this.scene = s; this.cv = -1;
     // Blender's export names the referee camera VP; a document without one (some library re-exports) gets a bound one
@@ -91,15 +108,28 @@ const THREEJS = {
     window.X3D = xite;
     this.body = new Body($('three'), { tone: 'none', fontBase: '' }); await this.body.init(); X3DSAI.setBody(this.body); orbitOn($('three'));
   },
-  async load(xml) { const B = X3DSAI.B; await B.replaceWorld(await B.createX3DFromString(viewOnly(xml))); for (let i = 0; i < 2; i++) await B.nextFrame(); this.cv = -1; },
+  async load(xml) {
+    const B = X3DSAI.B; for (const m of this.splatMeshes || []) { m.parent && m.parent.remove(m); m.dispose(); } this.splatMeshes = []; this.splats = [];
+    await B.replaceWorld(await B.createX3DFromString(viewOnly(xml))); for (let i = 0; i < 2; i++) await B.nextFrame(); this.cv = -1;
+    // the bridge has no GaussianSplats: draw each capture with the page's own splat renderer, on its Transform
+    const b = this.body;
+    for (const g of splatsIn(xml)) {
+      try {
+        const c = await spzCloud(g.name), hd = hostDef(xml, g.def), node = hd && (b.world ? b.world.nodes : []).find((n) => n.def === hd), r = node && b.rec.get(node.id);
+        const host = (r && r.tn && r.tn.isObject3D) ? r.tn : b.root, m = splatMesh(THREE, c); host.add(m); this.splatMeshes.push(m);
+        this.splats.push(`${g.def} ${c.n.toLocaleString()} on ${host === b.root ? 'the root (no Transform found)' : hd}, SH 0 only`);
+      } catch (e) { this.splats.push(`${g.def}: ${e.message}`); }
+    }
+  },
   cam() {
     const b = this.body; if (!b || !b.pose || this.cv === CAM.v) return; this.cv = CAM.v; const c = view('THREEJS'), o = orient(c);
     b.pose = { pos: eye(c), q: o.q, center: CAM.target.slice(), fov: CAM.fov }; b.tr = null; b.applyCamera();
   },
   count() { return (this.body.world ? this.body.world.nodes : []).filter((n) => n.type === 'Transform' && INST.test(n.def || '')).length; },
-  drawn() { let k = 0; this.body.root && this.body.root.traverse((o) => { if (o.isMesh) k++; }); return k; },
+  drawn() { let k = 0; this.body.root && this.body.root.traverse((o) => { if (o.isMesh && o.name !== 'splats') k++; }); return k; },
   async gltf(xml) {  // three's GLTFExporter over the bridge's scene: the glTF Babylon loads. Node names are the X3D DEFs.
-    const b = this.body, w = b.world, used = new Set();
+    const b = this.body, w = b.world, used = new Set(), lifted = (this.splatMeshes || []).filter((m) => m.parent).map((m) => [m, m.parent]);
+    for (const [m, p] of lifted) p.remove(m);   // splats are not glTF: Babylon reads the SPZ itself
     for (const n of w.nodes) { const r = b.rec.get(n.id); if (!r || !r.tn || !r.tn.isObject3D || !n.def || used.has(n.def)) continue; used.add(n.def); r.tn.name = n.def; }
     // CoordinateInterpolators become morph targets + a weights clip (glTF has no CoordinateInterpolator). Hold each at
     // fraction 0 first, so the mesh sits on row 0, which is the base the targets are measured from.
@@ -118,7 +148,7 @@ const THREEJS = {
     const tc = trs.length ? MORPH.trsClip(THREE, b.root, trs) : { clip: null, tracks: 0, missing: 0 };
     if (tc.clip) clips.push(tc.clip); this.trs = { found: trs.length, tracks: tc.tracks, missing: tc.missing };
     try { return await new GLTFExporter().parseAsync(b.root, { binary: true, onlyVisible: false, animations: clips }); }
-    finally { for (const [o, u, auto] of kept) { o.userData = u; o.matrixAutoUpdate = auto; } for (const u of undo) u(); for (const ts of held) ts.enabled = true; }
+    finally { for (const [o, u, auto] of kept) { o.userData = u; o.matrixAutoUpdate = auto; } for (const u of undo) u(); for (const ts of held) ts.enabled = true; for (const [m, p] of lifted) p.add(m); }
   },
 };
 
@@ -177,14 +207,15 @@ const WGPU = {
   size() { const c = $('wgpu'), d = Math.min(devicePixelRatio || 1, 2), w = Math.max(2, Math.round(c.clientWidth * d)), h = Math.max(2, Math.round(c.clientHeight * d)); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; this.v.resize(w, h); } },
   async load(xml) {
     for (const g of splatsIn(xml)) this.v.provide_file(g.name, await spzBytes(g.name));
-    this.v.load_scene(viewOnly(xml)); LOOK.applyWgpu(this); this.cv = -1;
+    this.summary = this.v.load_scene(viewOnly(xml)); LOOK.applyWgpu(this); this.cv = -1;
   },
   // witnesses that count tile E's pixels grade from Blender's camera, whatever angle the tile is showing; the next frame puts the tile's own view back
   gradeCam() { this.v.set_camera(CAM.target[0], CAM.target[1], CAM.target[2], CAM.dist, CAM.yaw, CAM.pitch); this.cv = -1; },
   cam() { if (!this.v || this.cv === CAM.v) return; this.cv = CAM.v; const c = view('WGPU'); this.v.set_camera(c.target[0], c.target[1], c.target[2], c.dist, c.yaw, c.pitch); },
   // handle() only knows nodes that a ROUTE targets, so the count comes from the last frame's stats: every shape it drew,
   // shared or culled, minus the shapes in the document that are not instances. Derived, and labelled so.
-  count() { const s = this.v.stats(), total = s[0] + s[1] + s[2], c = S.countCensus || S.census; return total - (c.shapes - c.instances); },
+  // a splat cloud is one more draw: subtract the clouds it says it drew (G11 has 600 florets and one capture)
+  count() { const s = this.v.stats(), total = s[0] + s[1] + s[2], c = S.countCensus || S.census, clouds = this.v.splat_info()[0] > 0 ? (c.splats || []).length : 0; return total - (c.shapes - c.instances) - clouds; },
   drawn() { const s = this.v.stats(); return { draws: s[0], shared: s[1], culled: s[2] }; },
 };
 
@@ -325,7 +356,15 @@ const Referee = (window.Referee = {
   witnesses() { return (this.q = (this.q || Promise.resolve()).catch(() => {}).then(() => this.grade())); },   // one grading at a time: overlapping refreshes queue
   async grade() {
     this.rows = this.rows.filter((r) => r.control || /^[789]/.test(r.name)); const sim = S.status && S.status.mode === 'simulated', c0 = S.census, sid = S.status.scene;
-    if (c0.splats) return this.splats(c0.splats, sid);   // G5: its own witnesses (Blender has no Gaussian renderer to compare)
+    if (c0.splats) {   // G5, G10: their own witnesses (Blender has no Gaussian renderer to compare)
+      await this.splats(c0.splats, sid);
+      // G11 mixes a capture with geometry-node instances: the procedural half is graded as G1 is (witness 2)
+      if (c0.instances > 0) {
+        const n = c0.instances, c = this.counts(n), ok = c.every((x) => x.count === n);
+        this.add({ name: '2 · Instance count (procedural half)', pass: ok, verdict: ok ? 'AGREE' : 'FAR', detail: `Blender evaluated ${n} florets beside the capture; engines hold ` + c.map((x) => `${x.engine} ${x.count}`).join(', ') + ' (x3d.wgpu: from draw stats, not DEF names)' });
+      }
+      return;
+    }
     if (c0.library && !S.shot) {   // simulated: the authored file alone; nothing from Blender to grade against
       this.add({ name: '1 · Blender honesty', pass: true, verdict: 'SKIP', detail: 'Blender is not connected: the engines draw the authored file; no Blender render and no round trip to grade. Not counted.' });
       await this.rust(S.doc, false); return;
@@ -373,7 +412,7 @@ const Referee = (window.Referee = {
   async splats(caps, sid) {
     this.add({ name: '1 · Blender honesty', pass: true, verdict: 'SKIP', detail: "not graded for splat captures: Blender has no Gaussian-splat renderer; its window and shot show a proxy (100k most opaque splats as points), not what engines draw" });
     const drew = (eng, how) => (eng.splats && eng.splats.length ? `${how}: ${eng.splats.join('; ')} (drawn, not graded)` : `${how}: no splats drawn (not graded)`);
-    for (const [e, why] of [['fB', drew(XITE, 'X_ITE, arrays filled from the page\'s JS SPZ decoder')], ['fC', drew(BAB, 'Babylon, its own SPZ loader beside the glTF bridge')], ['fD', 'three.js: the bridge has no GaussianSplats (not graded)']]) { const f = $(e); if (f && !f.textContent.includes('not graded')) f.textContent += ' · ' + why; }
+    for (const [e, why] of [['fB', drew(XITE, 'X_ITE, arrays filled from the page\'s JS SPZ decoder')], ['fC', drew(BAB, 'Babylon, its own SPZ loader beside the glTF bridge')], ['fD', drew(THREEJS, 'three.js, the page\'s own EWA splat renderer (the bridge has no GaussianSplats)')]]) { const f = $(e); if (f && !f.textContent.includes('not graded')) f.textContent += ' · ' + why; }
     if (!WGPU.v || typeof WGPU.v.splat_place !== 'function') return this.add({ name: '15 · Captured splats (x3d.wgpu)', pass: false, verdict: 'FAR', detail: WGPU.v ? 'this x3d-web build has no splat_place' : 'no WebGPU in this browser' });
     const read = () => caps.map((c) => ({ c, p: WGPU.v.splat_place('GS_' + c.name) }));
     const judge = (rows) => {
@@ -584,7 +623,9 @@ const Referee = (window.Referee = {
   },
   async usdRoundTrip(control) {
     if (!S.usd || !S.usd.usdOk) return;
-    const rt = await api({ op: 'roundtrip', sha: S.usd.sha, corrupt: control });
+    let rt; try { rt = await api({ op: 'roundtrip', sha: S.usd.sha, corrupt: control }); } catch (e) { rt = { ok: false, error: e.message }; }
+    // a splats-only stage has no mesh point to move: 5c is not applicable there, not an error that ends the run
+    if (control && !rt.ok && /no static points/.test(rt.error || '')) return this.add({ control: true, name: '5c · one USD point moved 0.25 m', pass: true, verdict: 'SKIP', detail: 'not applicable: the stage has no mesh points to move (splats only). Not counted.' });
     if (!rt.ok) return this.add({ control, name: control ? '5c · one USD point moved' : '5 · USD round trip', pass: false, verdict: 'ERROR', detail: rt.error });
     const d = M3.geomDiff(S.doc, rt.x3d), anim = S.census.behaviour ? `; behaviour: Blender imported frames ${rt.stats.frame_range.join('–')} and exported at frame ${rt.stats.exported_at_frame}, and the re-export ${/CoordinateInterpolator/.test(rt.x3d) ? 'carries' : 'has no'} CoordinateInterpolator` : '';
     const detail = `X3D → USD (x3d.nVidia) → Blender's USD importer → x3d-blender-io: triangles ${d.triangles.join('/')}, area Δ ${(d.areaRel * 100).toFixed(4)}%, bounds Δ ${d.bounds.toExponential(1)} m, worst centroid distance ${d.near.toExponential(1)} m (tolerance 1e-4); lights ${d.lights.join('/')}; materials ${d.colours[0].length}/${d.colours[1].length} distinct${anim}`;
@@ -720,14 +761,14 @@ function setupOverlays() {
     const t = document.createElement('table'), hr = document.createElement('tr'); ['node', 'in scene', 'built here', 'tracker'].forEach((x) => cell(hr, x, 'th')); t.append(hr);
     for (const r of w.rows) { const tr = document.createElement('tr'); r.forEach((v, i) => { const c = cell(tr, v); if (i === 3) c.className = 'st ' + String(v).replace(/\W+/g, '-'); }); t.append(tr); } box.append(t);
   });
-  LOOK.panel($('tC'), 'bab'); LOOK.panel($('tE'), 'wgpu');
+  LOOK.panel($('tC'), 'bab'); LOOK.panel($('tE'), 'wgpu'); wgpuHud($('tE'), WGPU, () => view('WGPU'));
   const angles = $('angles'), caption = () => { angles.textContent = S.varied ? 'angles: varied' : 'angles: shared'; angles.classList.toggle('on', S.varied);
     for (const [k, t] of [['BAB', 'tC'], ['THREEJS', 'tD'], ['WGPU', 'tE'], ['XITE', 'tB']]) { let b = $(t).querySelector('.view'); if (!b) { b = document.createElement('div'); b.className = 'view'; $(t).append(b); } b.textContent = S.varied ? 'view: ' + VIEWS[k].label : "view: Blender's camera"; } };
   angles.onclick = () => { S.varied = !S.varied; try { localStorage.setItem('bz-angles', S.varied ? 'varied' : 'shared'); } catch (e) { /* per visit */ } CAM.v++; caption(); }; caption();
   mk('tE', 'capabilities', async (box) => {
     box.textContent = ''; const sec = (title, list, cls) => { const h = document.createElement('h3'); h.textContent = title; box.append(h); const ul = document.createElement('ul'); for (const [k, v] of list) { const li = document.createElement('li'); li.className = cls; const b = document.createElement('b'); b.textContent = k + ' '; li.append(b, v); ul.append(li); } box.append(ul); };
     sec('Merged upstream (hagopjay/x3d.wgpu main)', M2.WGPU_CAPS.upstream, 'up'); sec('On the hagsmac fork only, no upstream PR yet', M2.WGPU_CAPS.fork, 'fork');
-    const n = document.createElement('p'); n.textContent = 'Live mini-scene per stage: not built yet. This page runs the x3d-web build from PR #14.'; box.append(n);
+    const n = document.createElement('p'); n.textContent = 'Live mini-scene per stage: not built yet. This page runs x3d-web built from hagsmac/x3d.wgpu with the splat-aware camera framing (hagopjay/x3d.wgpu#16).'; box.append(n);
   });
 }
 

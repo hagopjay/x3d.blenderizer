@@ -84,20 +84,21 @@ export function init({ api, refresh, Referee, S, drawGraph, $ }) {
 
   async function run({ kind = 'tour' } = {}) {
     if (running) return; running = true; S.touring = true; $('tour-run').disabled = true; $('lib-run').disabled = true; box.hidden = false;   // S.touring holds the agent's timer
-    const lib = kind === 'library', start = S.status.scene, scenes = lib ? S.library.scenes.map((q) => q.id) : [...S.status.scenes];
+    const lib = kind === 'library', start = S.status.scene, scenes = lib ? S.library.scenes.map((q) => q.id) : S.status.scenes.flatMap((s) => (s === 'G5' ? ['G5', 'G5:Raccoons'] : [s]));
+    // G5 is two stops: Niantic's horned lizard, then the raccoon family (Show 1). Each capture is a whole environment, so side by side they overlap
     // the run owns its record (`rec`); the drawer may show another saved run meanwhile, and shows this one again on its next step
     const rec = { kind, started: Date.now(), mode: S.status.mode, blender: S.status.version || null, scenes: [] }; tour = rec; draw();
     const redraw = () => { if (tour === rec || box.hidden) { tour = rec; draw(); } };
     try {
       for (const sid of scenes) {
-        const t0 = performance.now(); $('scene-sel').value = sid; $('verdict').textContent = `${lib ? 'library sweep' : 'tour'}: building ${sid} (${rec.scenes.length + 1}/${scenes.length})…`;
+        const [base, variant] = sid.split(':'), t0 = performance.now(); $('scene-sel').value = base; $('verdict').textContent = `${lib ? 'library sweep' : 'tour'}: building ${sid} (${rec.scenes.length + 1}/${scenes.length})…`;
         Referee.rows = []; Referee.draw(); let error = null;
         try {
-          await api({ op: 'build', scene: sid }); drawGraph(await api({ op: 'graph' }));
+          await api({ op: 'build', scene: base }); if (variant === 'Raccoons') await api({ op: 'set', name: 'Show', value: 1 }); drawGraph(await api({ op: 'graph' }));
           await refresh();                 // export, four engines load, witnesses
           if (lib) await Referee.c1(); else await Referee.controls();        // the failing controls (a sweep: 1c only)
           if (S.m4 && !lib) { try { await S.m4.ribbon(); } catch { /* x3dom census is shown, not graded */ } }
-          if (!lib) try { await api({ op: 'replay-save', stamp: tour.started, scene: sid, x3d: S.doc, shot: S.shot }); } catch (e) { console.warn('replay-save', sid, e); }   // for the static replay
+          if (!lib) try { await api({ op: 'replay-save', stamp: tour.started, scene: sid.replace(':', '-'), x3d: S.doc, shot: S.shot }); } catch (e) { console.warn('replay-save', sid, e); }   // for the static replay
         } catch (e) { error = String(e && e.message || e).slice(0, 300); console.warn('tour', sid, e); }
         // a scene that throws is a red row of its own, never a silently shorter tour
         const rows = Referee.rows.map((r) => ({ id: idOf(r.name), name: r.name, verdict: String(r.verdict), pass: !!r.pass, control: !!r.control, detail: String(r.detail || '').slice(0, 600) }));

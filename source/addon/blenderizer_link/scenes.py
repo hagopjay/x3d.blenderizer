@@ -25,25 +25,27 @@ def _math(nt, op, loc, a=None, b=None):
     return n
 
 
-def _material(name, rgb):
+def _material(name, rgb, glow=None):
     m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     m.use_nodes = True
     bsdf = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     bsdf.inputs["Base Color"].default_value = (*rgb, 1.0)
     bsdf.inputs["Roughness"].default_value = 0.45
+    if glow:   # (rgb, strength): the exporter writes it as emissiveColor, so every engine shows the same glow
+        bsdf.inputs["Emission Color"].default_value = (*glow[0], 1.0)
+        bsdf.inputs["Emission Strength"].default_value = glow[1]
     m.diffuse_color = (*rgb, 1.0)
     return m
 
 
-def build_g1():
+def build_g1(name="G1_Bloom", group="GN_Bloom", floret=("Floret", (0.95, 0.55, 0.08), None)):
     """G1 phyllotaxis bloom: Points on the golden angle, r = spread * sqrt(i), a dome lift, florets instanced and scaled by index."""
-    name = "G1_Bloom"
     if name in bpy.data.objects:
         bpy.data.objects.remove(bpy.data.objects[name], do_unlink=True)
-    ng = bpy.data.node_groups.get("GN_Bloom")
+    ng = bpy.data.node_groups.get(group)
     if ng:
         bpy.data.node_groups.remove(ng)
-    ng = bpy.data.node_groups.new("GN_Bloom", "GeometryNodeTree")
+    ng = bpy.data.node_groups.new(group, "GeometryNodeTree")
     io = ng.interface
     io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     specs = [("Count", "NodeSocketInt", 600, 1, 2000), ("Angle", "NodeSocketFloat", GOLDEN_DEG, 90.0, 180.0),
@@ -81,7 +83,7 @@ def build_g1():
     sc = _math(nt, "MULTIPLY", (0, -650)); nt.links.new(ma.outputs[0], sc.inputs[0]); nt.links.new(gi.outputs["Size"], sc.inputs[1])
     ico = _node(nt, "GeometryNodeMeshIcoSphere", (100, -100), Radius=1.0, Subdivisions=1)
     setm = _node(nt, "GeometryNodeSetMaterial", (300, -100))
-    setm.inputs["Material"].default_value = _material("Floret", (0.95, 0.55, 0.08))
+    setm.inputs["Material"].default_value = _material(*floret)
     nt.links.new(ico.outputs["Mesh"], setm.inputs["Geometry"])
     iop = _node(nt, "GeometryNodeInstanceOnPoints", (550, 50))
     nt.links.new(pts.outputs["Points"], iop.inputs["Points"]); nt.links.new(setm.outputs["Geometry"], iop.inputs["Instance"])
@@ -91,7 +93,7 @@ def build_g1():
     me = bpy.data.meshes.new(name)
     ob = bpy.data.objects.new(name, me)
     bpy.context.scene.collection.objects.link(ob)
-    mod = ob.modifiers.new("GN_Bloom", "NODES")
+    mod = ob.modifiers.new(group, "NODES")
     mod.node_group = ng
     return ob
 
@@ -485,7 +487,7 @@ def build_g5():
 PANTHEON = _os.environ.get("BLENDERIZER_PANTHEON", _os.path.expanduser("~/Downloads/ancient-roman-pantheon-interior.spz"))
 
 
-def build_g10():
+def build_g10(obj="G10_Pantheon"):
     """G10 Pantheon: the interior of the Roman Pantheon as World Labs Marble exported it (SPZ, 500,000 splats; not
     committed). Marble writes its worlds Y-down, so Upright turns it 180 degrees about X; Spin turns it about the
     vertical, Scale and Lift size and raise it. Blender shows the 100k most opaque splats as points (it has no Gaussian
@@ -512,7 +514,7 @@ def build_g10():
     nt.links.new(tr.outputs[0], tg.inputs["Translation"]); nt.links.new(sc3.outputs[0], tg.inputs["Scale"])
     setm = _node(nt, "GeometryNodeSetMaterial", (300, 200)); setm.inputs["Material"].default_value = _nebula_material()
     nt.links.new(tg.outputs["Geometry"], setm.inputs["Geometry"]); nt.links.new(setm.outputs["Geometry"], go.inputs["Geometry"])
-    ob = _object("G10_Pantheon", ng)
+    ob = _object(obj, ng)
     ob["captures"] = [{"name": "Pantheon", "spz": "pantheon.spz", "count": int(pr["spz_count"]), "median": list(pr["spz_median"]), "degree": int(pr["spz_degree"]), "decoder": pr["spz_decoder"]}]
     _show_in_viewport(ob, (0.0, 0.0, 0.0), 4.0)
     return ob
@@ -670,8 +672,9 @@ def ensure_stage(ground=True):
         ld = bpy.data.lights.new("Sun", "SUN")
         ld.energy = 3.0
         lo = bpy.data.objects.new("Sun", ld)
-        lo.rotation_euler = (math.radians(50), 0, math.radians(30))
         sc.collection.objects.link(lo)
+    # every build starts from the same sun; a scene may turn it after (G11 shines it down through the oculus)
+    bpy.data.objects["Sun"].rotation_euler = (math.radians(50), 0, math.radians(30))
 
 
 # ---------- G7–G9: the wild graphs from the Blender tour (work/blender-tour/wild.py), ported as live showcases ----------
@@ -900,7 +903,24 @@ def build_g9():
 
 VERTEX_COLOUR = ("G2", "G8")   # Blender's shot draws these by their "Color" attribute, not their material
 
-BUILDERS = {"G10": build_g10, "G1": build_g1, "G2": build_g2, "G3": build_g3, "G4": build_g4, "G5": build_g5, "G6": build_g6,
+def build_g11():
+    """G11 captured + procedural: G10's Pantheon capture (World Labs splats) with G1's phyllotaxis bloom (geometry-node
+    instancing) standing on the rotunda floor under the oculus. One X3D carries both: GaussianSplats for the capture,
+    Transforms + USE for the florets. The referee grades both halves: splat witnesses (15a/b/g) and the instance count (2).
+    Floor centre in X3D (-2.1, -1, -2.8), fitted to the splats; Blender is Z-up, so (-2.1, 2.8, -1) here."""
+    pan = build_g10("G11_Pantheon")
+    # glowing gold florets: inside the dim rotunda a lit-only material reads near black in a physically lit engine
+    bloom = build_g1("G11_Bloom", "GN_Bloom11", ("Floret_Glow", (0.95, 0.62, 0.16), ((1.0, 0.62, 0.18), 0.85)))
+    bloom.location = (-2.1, 2.8, -0.98)
+    # the sun straight down: the captured dome casts shadows in X_ITE (GaussianSplats castShadow defaults to TRUE), so
+    # its light reaches the bloom only through the oculus, as daylight does in the building
+    bpy.data.objects["Sun"].rotation_euler = (0.0, 0.0, 0.0)
+    bloom.scale = (1.5, 1.5, 1.5)
+    _show_in_viewport(pan, (-2.1, 2.8, 2.0), 9.0)
+    return pan
+
+
+BUILDERS = {"G11": build_g11, "G10": build_g10, "G1": build_g1, "G2": build_g2, "G3": build_g3, "G4": build_g4, "G5": build_g5, "G6": build_g6,
             "G7": build_g7, "G8": build_g8, "G9": build_g9}
 
 
@@ -948,5 +968,5 @@ def build(scene_id):
         del sc[k]
     if scene_id.startswith("L:"):
         return build_library(scene_id)
-    ensure_stage(ground=scene_id not in ("G3", "G5", "G6", "G7", "G8", "G9", "G10"))   # these bring their own ground, or none   # G3 has its terrain, G5 its captures' ground, G6 a floor
+    ensure_stage(ground=scene_id not in ("G3", "G5", "G6", "G7", "G8", "G9", "G10", "G11"))   # these bring their own ground, or none   # G3 has its terrain, G5 its captures' ground, G6 a floor
     return BUILDERS[scene_id]()

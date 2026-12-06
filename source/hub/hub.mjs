@@ -22,7 +22,8 @@ const sha = (s) => createHash('sha256').update(s).digest('hex');
 const CACHE = join(ROOT, 'cache'); mkdirSync(CACHE, { recursive: true });
 export const DEFAULT_CAM = { target: [0, 0.55, 0], yaw: 0.6, pitch: 0.62, dist: 6.4, fov: 0.7854 };
 // G5's captures are whole small worlds (a garden, a lawn): framed the way the Dec 2 x3d.wgpu orbit framed them
-const SCENE_CAM = { G10: { target: [-2.1, 4, -2.8], yaw: 0, pitch: -0.2, dist: 8, fov: 1.2 },   // inside the rotunda: wall circle fitted to the splats (centre -2.1 -2.8, r 11, floor y -1); eye 2.4 up, looking a little up
+const SCENE_CAM = { G11: { target: [-2.1, 2.2, -2.8], yaw: 0.25, pitch: 0.18, dist: 9.5, fov: 1.1 },   // the bloom on the floor, the walls and dome behind
+  G10: { target: [-2.1, 4, -2.8], yaw: 0, pitch: -0.2, dist: 8, fov: 1.2 },   // inside the rotunda: wall circle fitted to the splats (centre -2.1 -2.8, r 11, floor y -1); eye 2.4 up, looking a little up
   G5: { target: [0, 0.4, 0], yaw: 0.8, pitch: 0.3, dist: 5.6, fov: 0.8 }, G6: { target: [1.2, 0.7, 0], yaw: 0.35, pitch: 0.42, dist: 8.6, fov: 0.7854 },
   G7: { target: [0, 0, 0], yaw: 0.5, pitch: 0.8, dist: 7.6, fov: 0.7854 }, G8: { target: [0, 0.35, 0], yaw: 0.6, pitch: 0.62, dist: 9.4, fov: 0.7854 }, G9: { target: [0, 1.4, 0], yaw: 0.7, pitch: 0.48, dist: 21, fov: 0.7854 } };
 // the library: authored X3D scenes (library/index.json, built by tools/library-index.mjs) that Blender imports and re-exports
@@ -118,7 +119,7 @@ function baked(sid, name) {
   return { ...JSON.parse(readFileSync(f, 'utf8')), baked: true };
 }
 let simParams = null;  // simulated mode: the preset in effect
-const SCENES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10'];
+const SCENES = ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11'];
 const X3D_VIEW = join(WORK, 'wgpu-nbody', 'target', 'debug', 'x3d-view');   // x3d.wgpu's own loader (x3d-scene, Rust), built from this checkout
 /** x3d.wgpu's Rust loader on a document: its one-line summary as numbers, plus what it says it skipped. Cached by the document's hash. */
 function rustCensus(x3d) {
@@ -357,7 +358,7 @@ async function bake() {
 }
 
 // ---------- the live agent (SPEC §9): snapshot -> ask -> validate -> apply; the page re-grades and reports back ----------
-const TITLES = { G1: 'phyllotaxis bloom', G2: 'spiral ribbon', G3: 'terrain + slope scatter', G4: 'drape (simulation zone)', G5: 'captured splats (Niantic SPZ samples)', G10: 'Pantheon interior (World Labs Marble splats)', G6: 'rockfall (Bullet rigid bodies)' };
+const TITLES = { G1: 'phyllotaxis bloom', G2: 'spiral ribbon', G3: 'terrain + slope scatter', G4: 'drape (simulation zone)', G5: 'captured splats (Niantic SPZ samples)', G10: 'Pantheon interior (World Labs Marble splats)', G11: 'captured + procedural: a geometry-node bloom inside the Pantheon', G6: 'rockfall (Bullet rigid bodies)' };
 let lastVerdicts = [];
 let agentPatch = null;   // { scene, ops }: the agent's x3d_patch, applied to every export of that scene until it is rebuilt
 async function applyChanges(changes, patch = []) {
@@ -395,7 +396,7 @@ async function agentOp(req) {
     writeFileSync(join(CACHE, 'tours', `tour-${new Date(t.started).toISOString().replace(/[:.]/g, '-')}.json`), txt); return { saved: 'cache/tour-latest.json' };
   }
   if (req.op === 'replay-save') {   // one scene of a tour, for the static replay: the exported X3D and Blender's own shot
-    if (!SCENES.includes(req.scene) || !Number.isFinite(req.stamp) || typeof req.x3d !== 'string' || req.x3d.length > 64e6 || typeof req.shot !== 'string' || req.shot.length > 4e6) throw new Error('replay');
+    if (!(SCENES.includes(req.scene) || req.scene === 'G5-Raccoons') || !Number.isFinite(req.stamp) || typeof req.x3d !== 'string' || req.x3d.length > 64e6 || typeof req.shot !== 'string' || req.shot.length > 4e6) throw new Error('replay');
     const dir = join(CACHE, 'replay', String(Math.floor(req.stamp))); mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, req.scene + '.x3d'), req.x3d); writeFileSync(join(dir, req.scene + '-shot.png'), Buffer.from(req.shot, 'base64')); return { saved: dir.slice(ROOT.length + 1) };
   }

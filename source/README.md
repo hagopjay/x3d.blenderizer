@@ -391,3 +391,33 @@ Not done: baked presets for G7–G9, so in simulated mode (Blender down) they ca
 - **Agent budget:** 300 calls per rolling 24 h (was 120); 20 per hour unchanged.
 - **Re-checked after the change:** G10 6/6 witnesses, 5/5 controls; G5 6/6, 5/5; G1 6/6, 7/7. The library sweep was
   not rerun.
+
+## Four engines draw splats, an x3d.wgpu HUD, X_ITE at full quality, and G11 (2026-12-05, late)
+
+- **three.js draws splats now** (`page/splats3.mjs`). The bridge has no GaussianSplats, so the page draws the capture
+  itself: one instanced quad per splat, 3D covariance from scale and rotation projected to a 2D ellipse (EWA), splat
+  data in float textures, a 16-bit counting sort back to front only when the camera moves. It hangs on the capture's
+  own Transform in the bridge's scene graph, and is lifted out while the tile writes Babylon's glTF. SH degree 0 only.
+  With this, X_ITE, Babylon, three.js and x3d.wgpu all draw G5, G10 and G11. All four are drawn, not graded; x3d.wgpu is
+  still the graded splat engine.
+- **x3d.wgpu info layer** (`hud` on tile E, `page/hud.mjs`): fps and frame time from the page clock; CPU and GPU ms,
+  draw calls / shared / culled, lights, particles, splats per pixel, SH bands, MSAA, adapter, GPU budget and what the
+  engine says it could not draw, all from x3d-web's own API; the orbit seen from above. Compact on the small tile, full
+  when the tile is expanded. Every engine tile now has **expand** (Esc closes).
+- **X_ITE at its best.** Its defaults are for phones: `ContentScale` 1 drew at CSS pixels, half resolution on a Retina
+  screen, and spheres and textures at MEDIUM. Tile B now draws at the screen's density, HIGH quality, 8× MSAA, with
+  order-independent transparency. Tone mapping stays NONE: B is the colour reference. G1 after the change: witness 1
+  IoU 1.000, p95 1.3/255.
+- **G11 · captured + procedural.** G10's Pantheon splats with G1's geometry-node bloom (600 instanced florets) standing
+  under the oculus, in one X3D. The referee grades both halves: 15a/15b/15g and 19 for the capture, witness 2 for the
+  florets. 8/8 witnesses, 11/11 controls. The florets glow (Blender emission → X3D `emissiveColor`): lit only by one sun
+  at X3D intensity 1, a physically lit engine (X_ITE) drew them near black inside the dim rotunda. The sun shines
+  straight down in G11; every other scene still gets the 50° sun (`ensure_stage` resets it on each build).
+- **Instrument fix:** x3d.wgpu's instance count is derived from draw stats, and a splat cloud is one more draw, so a mixed
+  scene read 601 for 600. The derivation now subtracts the clouds drawn; control 2c (one instance dropped) is still caught.
+- **Control 5c** no longer ends a controls run on a splat-only scene ("no static points in this stage" is now a SKIP).
+- **G5** keeps the lizard as its opening view. Each Niantic capture is a whole environment, so side by side they
+  overlap and no camera frames both well; the tour now visits G5 twice, the horned lizard and then the raccoon family.
+- **Known margins:** control 15gc on G11 passes at 14.3% lit against a 15% ceiling, because the glowing florets light
+  pixels too. It needs a florets-only baseline for mixed scenes. The exporter writes Blender's sun (strength 3) as X3D
+  intensity 1; X3D 4.0 allows more, which would let a physically lit engine match Blender's brightness.

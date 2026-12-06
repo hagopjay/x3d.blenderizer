@@ -7,3 +7,4 @@ out/
 __pycache__/
 vendor/
 dist-replay/
+space/*.local.sh

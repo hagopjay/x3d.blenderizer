@@ -20,7 +20,7 @@ import { homedir } from 'node:os';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const WORK = resolve(ROOT, '..');
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
-const PORT = Number(arg('--port', 8930)), BPORT = Number(process.env.BLENDERIZER_PORT || 8931), TEST = process.argv.includes('--test');
+const PORT = Number(process.env.BLENDERIZER_HTTP_PORT || arg('--port', 8930)), HOST = process.env.BLENDERIZER_HOST || '127.0.0.1', PUBLIC = process.env.BLENDERIZER_PUBLIC === '1', BPORT = Number(process.env.BLENDERIZER_PORT || 8931), TEST = process.argv.includes('--test');
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const CACHE = join(ROOT, 'cache'); mkdirSync(CACHE, { recursive: true });
 export const DEFAULT_CAM = { target: [0, 0.55, 0], yaw: 0.6, pitch: 0.62, dist: 6.4, fov: 0.7854 };
@@ -73,8 +73,10 @@ const SPZ_DIR = process.env.BLENDERIZER_SPZ || join(WORK, 'spz-check', 'x3d.spz'
 const SPZ_FILES = { 'hornedlizard.spz': join(SPZ_DIR, 'hornedlizard.spz'), 'racoonfamily.spz': join(SPZ_DIR, 'racoonfamily.spz'),
   'pantheon.spz': process.env.BLENDERIZER_PANTHEON || join(homedir(), 'Downloads', 'ancient-roman-pantheon-interior.spz') };   // G10: World Labs Marble export (not committed)
 const libCache = new Map();
+// a hosted build (space/) ships these five files pre-built in one folder: read them from there instead
+if (process.env.BLENDERIZER_LIBS) for (const n of Object.keys(LIBS)) LIBS[n] = () => readFileSync(join(process.env.BLENDERIZER_LIBS, n), n.endsWith('.wasm') ? undefined : 'utf8');
 // x3d.wgpu is rebuilt while the hub runs: its files are re-read when their mtime changes; the rest load once
-const LIB_FILES = { 'x3d_web.js': () => join(WGPU_DIR, 'x3d_web.js'), 'x3d_web_bg.wasm': () => join(WGPU_DIR, 'x3d_web_bg.wasm') };
+const LIB_FILES = process.env.BLENDERIZER_LIBS ? {} : { 'x3d_web.js': () => join(WGPU_DIR, 'x3d_web.js'), 'x3d_web_bg.wasm': () => join(WGPU_DIR, 'x3d_web_bg.wasm') };
 const lib = (n) => {
   const stamp = LIB_FILES[n] ? statSync(LIB_FILES[n]()).mtimeMs : 0, hit = libCache.get(n);
   if (!hit || hit.stamp !== stamp) libCache.set(n, { stamp, body: LIBS[n]() });
@@ -161,10 +163,10 @@ function rustCensus(x3d) {
   }));
 }
 // ---------- USD lane (M3) ----------
-const NV = join(WORK, 'nvidia-phase1', 'x3d.nVidia');
+const NV = process.env.BLENDERIZER_NVIDIA_REPO || join(WORK, 'nvidia-phase1', 'x3d.nVidia');
 const MUJOCO_PY = process.env.BLENDERIZER_MUJOCO_PY || join(homedir(), 'Projects', 'x3d', 'x3d_mcp', '.venv', 'bin', 'python');   // mujoco 3.17 lives in x3d_mcp's venv
-const USDCFG = { cacheDir: CACHE, nvidiaRepo: NV, python: join(WORK, 'nvidia-phase1', '.venv', 'bin', 'python'), pxr: '/Applications/Blender.app/Contents/Resources/5.3/python/lib/python3.13/site-packages', loom: join(WORK, 'loom-learnings-scivis') };
-const BLENDER = '/Applications/Blender.app/Contents/MacOS/Blender';
+const USDCFG = { cacheDir: CACHE, nvidiaRepo: NV, python: process.env.BLENDERIZER_USD_PY || join(WORK, 'nvidia-phase1', '.venv', 'bin', 'python'), pxr: process.env.BLENDERIZER_PXR || '/Applications/Blender.app/Contents/Resources/5.3/python/lib/python3.13/site-packages', loom: join(WORK, 'loom-learnings-scivis') };
+const BLENDER = process.env.BLENDERIZER_BLENDER || '/Applications/Blender.app/Contents/MacOS/Blender';
 const usdaBySha = new Map();
 /** The prim tree of a .usda, from its text: def/over/class lines and braces. Plus counts of what makes USD USD. */
 function stageTree(text) {
@@ -627,7 +629,10 @@ function serve() {
     if (![`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(q.headers.host)) { r.writeHead(403); return r.end('host not allowed'); }   // DNS rebinding
       // cross-site requests: any other page in the browser could POST a "simple" request here (no preflight) and change
       // scene inputs or fire the agent on the key's budget. Browsers always send Origin on such requests; tools (curl) send none.
-      if (q.headers.origin && ![`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(q.headers.origin)) { r.writeHead(403); return r.end('cross-origin request refused'); }
+      // A hosted Space (BLENDERIZER_PUBLIC=1) is reached through its own https origin: there, a page from the same host is
+      // allowed. Not on a workstation, where matching Host would let a DNS-rebinding page in.
+      const sameHost = PUBLIC && (() => { try { return new URL(q.headers.origin).host === q.headers.host; } catch { return false; } })();
+      if (q.headers.origin && !sameHost && ![`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(q.headers.origin)) { r.writeHead(403); return r.end('cross-origin request refused'); }
     const send = (code, body, type = 'application/json') => { r.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' }); r.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
     try {
       if (p === '/api/events') {
@@ -657,7 +662,7 @@ function serve() {
       if (!f.startsWith(join(ROOT, 'page')) || !existsSync(f)) return send(404, 'not found', 'text/plain');
       return send(200, readFileSync(f), TYPES[extname(f)] || 'application/octet-stream');
     } catch (e) { send(500, { ok: false, error: e.message }); }
-  }).listen(PORT, '127.0.0.1', () => console.log(`hub on http://127.0.0.1:${PORT}${TEST ? ' (test routes on)' : ''}`));
+  }).listen(PORT, HOST, () => console.log(`hub on http://${HOST}:${PORT}${TEST ? ' (test routes on)' : ''}${PUBLIC ? ' (public: same-origin pages allowed)' : ''}`));
   connect();
 }
 

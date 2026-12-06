@@ -465,7 +465,7 @@ function publicGate(req, ip) {
   q.push(now); rate.set(ip, q); all.push(now);
 }
 // behind Hugging Face's proxy the client is the entry the proxy appended, the rightmost; a client can only add entries to its left
-const clientOf = (q) => { const xf = String(q.headers['x-forwarded-for'] || '').split(',').map((v) => v.trim()).filter(Boolean); return (PUBLIC && xf.length ? xf[xf.length - 1] : q.socket.remoteAddress) || '?'; };
+const clientOf = (q) => { const xf = String(q.headers['x-forwarded-for'] || '').split(',').map((v) => v.trim()).filter(Boolean); const ip = (PUBLIC && xf.length ? xf[xf.length - 1] : q.socket.remoteAddress) || '?'; return ip.includes(':') && !ip.startsWith('::ffff:') ? ip.split(':').slice(0, 4).join(':') + '::/64' : ip; };   // IPv6: one client per /64
 async function op(req) {
   const r = await op0(req);
   if (req.op === 'x3d' && agentPatch && agentPatch.scene === state.scene && !req.raw) return { ...r, x3d: applyPatch(r.x3d, agentPatch.ops), census: { ...r.census, patched: agentPatch.ops } };

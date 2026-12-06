@@ -25,7 +25,9 @@ What to know about this Space:
   yours follows. It is a room, not a private session.
 - **Cold start.** The first export of each scene runs in Blender on 2 CPUs (seconds to a minute); results are cached
   until the Space restarts.
-- **No NVIDIA agent unless the owner sets one.** With no `NVIDIA_API_KEY` secret, the agent tile does not call out.
+- **No NVIDIA agent unless the owner opts in.** The agent and muse calls are off on the public hub; the owner can turn
+  them on with an `NVIDIA_API_KEY` secret and `BLENDERIZER_ALLOW_AGENT=1` (they spend that key). Code reload, the
+  tripwire and writes to disk are never public; each visitor gets 60 commands a minute.
 - **Not here:** the captured splat scenes G5, G10, G11 (their files are not redistributed), Unity and X3D-Edit
   bridges, PhysX / Isaac Sim.
 

@@ -439,6 +439,21 @@ async function usdOp(req) {
     ] };
   }
 }
+// Public mode (a hosted Space): every visitor shares this hub, so what they can reach is narrowed here, at the HTTP edge
+// (internal calls to op() are not gated). Never from the public: code reload, the tripwire, writes to disk; the NVIDIA
+// agent and muse only if the owner opts in (they spend the owner's key). Shots capped at 1024 px; 60 commands a minute
+// per client address.
+const PUBLIC_DENY = /^(reload|tripwire|tour-save|replay-save|muse-react)$/, PUBLIC_KEYED = /^(agent-tick|agent-critique|muse-now)$/;
+const rate = new Map();
+function publicGate(req, ip) {
+  if (!PUBLIC) return;
+  if (PUBLIC_DENY.test(req.op)) throw new Error(req.op + ' is not available on the public hub');
+  if (PUBLIC_KEYED.test(req.op) && process.env.BLENDERIZER_ALLOW_AGENT !== '1') throw new Error(req.op + ' is off on the public hub (it spends the owner\'s NVIDIA key)');
+  if (req.op === 'shot') { req.w = Math.min(1024, Math.max(16, req.w | 0 || 256)); req.h = Math.min(1024, Math.max(16, req.h | 0 || 256)); }
+  const now = Date.now(), q = (rate.get(ip) || []).filter((t) => now - t < 60000); q.push(now); rate.set(ip, q);
+  if (rate.size > 5000) rate.clear();
+  if (q.length > 60) throw new Error('too many requests: 60 a minute');
+}
 async function op(req) {
   const r = await op0(req);
   if (req.op === 'x3d' && agentPatch && agentPatch.scene === state.scene && !req.raw) return { ...r, x3d: applyPatch(r.x3d, agentPatch.ops), census: { ...r.census, patched: agentPatch.ops } };
@@ -562,7 +577,7 @@ const agent = makeAgent({
   },
 });
 // ---------- the muse (tile J) and x3d.accret: ideas, two or three an hour, persisted and accreting (hub/muse.mjs) ----------
-const muse = makeMuse({ root: ROOT, cacheDir: CACHE, emit, watching: () => clients.size > 0,
+const muse = makeMuse({ root: ROOT, cacheDir: CACHE, emit, watching: () => clients.size > 0 && (!PUBLIC || process.env.BLENDERIZER_ALLOW_AGENT === '1'),   // public hub: the muse spends the owner's key only on opt-in
   snapshot: async () => ({ scene: state.scene, title: TITLES[state.scene] || state.scene, mode: state.mode, verdicts: lastVerdicts }) });
 async function museOp(req) {
   if (req.op === 'muse-list') return muse.list();
@@ -650,7 +665,7 @@ function serve() {
       if (p.startsWith('/api/usda/')) { const f = usdaBySha.get(p.slice(10)); if (!f) return send(404, 'unknown', 'text/plain'); r.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'inline; filename="scene.usda"' }); return r.end(readFileSync(f)); }
       if (p === '/api/cmd' && q.method === 'POST') {
         let body = ''; for await (const c of q) body += c;
-        try { return send(200, { ok: true, ...(await op(JSON.parse(body))) }); } catch (e) { return send(200, { ok: false, error: e.message, mode: state.mode }); }
+        try { const req = JSON.parse(body); publicGate(req, String(q.headers['x-forwarded-for'] || q.socket.remoteAddress || '').split(',')[0].trim()); return send(200, { ok: true, ...(await op(req)) }); } catch (e) { return send(200, { ok: false, error: e.message, mode: state.mode }); }
       }
       if (TEST && p === '/api/test/freeze') { state.frozen = url.searchParams.get('on') !== '0'; emit('status', status()); return send(200, { frozen: state.frozen }); }
       if (p.startsWith('/splat/')) {   // G5's SPZ captures, by allow-listed name only (no paths from the request reach the disk)

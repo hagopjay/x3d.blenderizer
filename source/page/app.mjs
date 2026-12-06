@@ -9,6 +9,7 @@ import * as TOUR from './tour.mjs';
 import { LOOK } from './look.mjs';
 import { renderUsd } from './usdpanel.mjs';
 import { physicsCard } from './physics.mjs';
+import { decodeSpz, fillXiteSplats } from './spz.mjs';
 import { viewOnly, pngPixels, probePixels as probeOn, compare, grade, colourSwap } from './honesty.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -36,11 +37,11 @@ export const VIEWS = {
   WGPU: { dyaw: Math.PI * 0.8, dpitch: -0.3, label: 'low, from the far side' },
 };
 S.varied = (() => { try { return localStorage.getItem('bz-angles') !== 'shared'; } catch (e) { return true; } })();
-const view = (k) => { const v = VIEWS[k]; if (!S.varied || !v) return CAM; return { ...CAM, yaw: CAM.yaw + v.dyaw, pitch: Math.max(-0.35, Math.min(1.5, CAM.pitch + v.dpitch)) }; };
+const view = (k) => { const v = VIEWS[k]; if (!S.varied || !v) return CAM; return { ...CAM, yaw: CAM.yaw + v.dyaw, pitch: Math.max(-1.2, Math.min(1.5, CAM.pitch + v.dpitch)) }; };
 function orbitOn(el) {
   let d = null;
   el.addEventListener('pointerdown', (e) => { d = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); e.preventDefault(); }, true);
-  el.addEventListener('pointermove', (e) => { if (!d) return; CAM.yaw -= (e.clientX - d.x) * 0.008; CAM.pitch = Math.max(-0.2, Math.min(1.45, CAM.pitch + (e.clientY - d.y) * 0.008)); d = { x: e.clientX, y: e.clientY }; CAM.v++; e.stopPropagation(); }, true);
+  el.addEventListener('pointermove', (e) => { if (!d) return; CAM.yaw -= (e.clientX - d.x) * 0.008; CAM.pitch = Math.max(-1.2, Math.min(1.45, CAM.pitch + (e.clientY - d.y) * 0.008)); d = { x: e.clientX, y: e.clientY }; CAM.v++; e.stopPropagation(); }, true);
   el.addEventListener('pointerup', () => { d = null; }, true);
   el.addEventListener('wheel', (e) => { CAM.dist = Math.max(1.5, Math.min(30, CAM.dist * Math.exp(e.deltaY * 0.001))); CAM.v++; e.preventDefault(); e.stopPropagation(); }, { passive: false, capture: true });
 }
@@ -49,6 +50,16 @@ function orbitOn(el) {
 // Each engine: load(xml) -> Promise, cam() applies CAM, count() reads the instance DEFs it really holds, drawn() what it draws.
 const xiteBrowser = (el) => X3D.getBrowser(el);
 
+// SPZ captures named by GaussianSplats url: fetched once from the hub (allow-listed names only), decoded once in JS for the
+// engines that take arrays (X_ITE). x3d.wgpu decodes in Rust and Babylon with its own loader, from the same bytes.
+const SPZ = { bytes: new Map(), clouds: new Map() };
+const splatsIn = (xml) => [...xml.matchAll(/<GaussianSplats DEF="([^"]+)"[^>]*url='"([^"']+\.spz)"/g)].map(([, def, name]) => ({ def, name }));
+async function spzBytes(name) {
+  if (!SPZ.bytes.has(name)) { const r = await fetch('/splat/' + name); if (!r.ok) throw new Error('hub has no ' + name); SPZ.bytes.set(name, new Uint8Array(await r.arrayBuffer())); }
+  return SPZ.bytes.get(name);
+}
+async function spzCloud(name) { if (!SPZ.clouds.has(name)) SPZ.clouds.set(name, await decodeSpz(await spzBytes(name))); return SPZ.clouds.get(name); }
+
 const XITE = {
   name: 'X_ITE', tile: 'tB', foot: 'fB',
   async init() { this.b = xiteBrowser($('xite')); this.b.setBrowserOption('Antialiased', true); orbitOn($('xite')); },
@@ -56,6 +67,12 @@ const XITE = {
     const s = await this.b.createX3DFromString(viewOnly(xml)); await this.b.replaceWorld(s); this.scene = s; this.cv = -1;
     // Blender's export names the referee camera VP; a document without one (some library re-exports) gets a bound one
     try { this.vp = s.getNamedNode('VP'); } catch (e) { const v = s.createNode('Viewpoint'); s.rootNodes.push(v); v.set_bind = true; this.vp = v; }
+    // X_ITE 16.9's GaussianSplats takes arrays, not a url: decode the capture in JS and fill the node's fields
+    this.splats = [];
+    for (const g of splatsIn(xml)) {
+      try { const c = await spzCloud(g.name); fillXiteSplats(s.getNamedNode(g.def), c); this.splats.push(`${g.def} ${c.n.toLocaleString()} (SPZ v${c.version}, JS decoder)`); }
+      catch (e) { this.splats.push(`${g.def}: ${e.message}`); }
+    }
   },
   cam() {
     if (!this.vp || this.cv === CAM.v) return; this.cv = CAM.v; const e = eye(), o = orient();
@@ -123,6 +140,20 @@ const BAB = {
     const sun = (this.sun = new B.DirectionalLight('sun', this.sunDir || new B.Vector3(-0.4, -1, -0.3), this.scene)); sun.intensity = 1;
     // the loader starts only the first group by default: run every clip (drape weights, stone channels) looped, from 0
     for (const g of this.res.animationGroups || []) { g.stop(); g.start(true, 1, g.from, g.to); }
+    // the glTF bridge carries no splats; Babylon reads the SPZ itself. Its loader flips y for display (scaling 1 -1 1); the
+    // X3D puts the raw SPZ frame inside the capture's Transforms, so undo that and hang the cloud on the empty DEF node
+    this.splats = [];
+    for (const g of splatsIn(_xml || '')) {
+      const u = URL.createObjectURL(new Blob([await spzBytes(g.name)]));
+      try {
+        const r = await B.SceneLoader.ImportMeshAsync('', '', u, this.scene, null, '.spz'), m = r.meshes[0], host = this.scene.getTransformNodeByName(g.def);
+        m.scaling.set(1, 1, 1); if (host) m.parent = host;
+        // Babylon's splatCount can exceed the file's count (786,240 for the lizard's 786,233: a multiple of 16, likely padding
+        // to its data textures). Show both; the file's count comes from the JS decoder X_ITE already ran.
+        const bc = m.splatCount ?? 0, fc = SPZ.clouds.get(g.name)?.n, pad = fc && bc !== fc ? `; the file holds ${fc.toLocaleString()}, Babylon reports ${bc.toLocaleString()} (likely padding)` : '';
+        this.splats.push(`${g.def} ${(fc ?? bc).toLocaleString()} (Babylon's SPZ loader${pad})${host ? '' : ', no DEF node: at the origin'}`);
+      } catch (e) { this.splats.push(`${g.def}: ${e.message}`); } finally { URL.revokeObjectURL(u); }
+    }
     LOOK.applyBab(this);
   },
   cam() {  // X3D fieldOfView spans the smaller side of the view, so the fixed axis follows the canvas shape every frame
@@ -144,12 +175,8 @@ const WGPU = {
     const loop = (t) => { try { this.size(); this.cam(); this.v.frame(t / 1000); } catch (e) { /* not loaded yet */ } requestAnimationFrame(loop); }; requestAnimationFrame(loop);
   },
   size() { const c = $('wgpu'), d = Math.min(devicePixelRatio || 1, 2), w = Math.max(2, Math.round(c.clientWidth * d)), h = Math.max(2, Math.round(c.clientHeight * d)); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; this.v.resize(w, h); } },
-  spz: new Map(),   // name -> bytes, fetched once from the hub
   async load(xml) {
-    for (const [, name] of xml.matchAll(/<GaussianSplats[^>]*url='"([^"']+\.spz)"/g)) {
-      if (!this.spz.has(name)) { const r = await fetch('/splat/' + name); if (!r.ok) throw new Error('hub has no ' + name); this.spz.set(name, new Uint8Array(await r.arrayBuffer())); }
-      this.v.provide_file(name, this.spz.get(name));
-    }
+    for (const g of splatsIn(xml)) this.v.provide_file(g.name, await spzBytes(g.name));
     this.v.load_scene(viewOnly(xml)); LOOK.applyWgpu(this); this.cv = -1;
   },
   // witnesses that count tile E's pixels grade from Blender's camera, whatever angle the tile is showing; the next frame puts the tile's own view back
@@ -345,7 +372,8 @@ const Referee = (window.Referee = {
   // x3dnv.spz); two decoders and two readings of the placement must agree. The other tiles read no SPZ and are labelled.
   async splats(caps, sid) {
     this.add({ name: '1 · Blender honesty', pass: true, verdict: 'SKIP', detail: "not graded for splat captures: Blender has no Gaussian-splat renderer; its window and shot show a proxy (100k most opaque splats as points), not what engines draw" });
-    for (const [e, why] of [['fB', 'X_ITE: no SPZ reader for GaussianSplats url (not graded)'], ['fC', 'Babylon: the glTF bridge carries no splats (not graded)'], ['fD', 'three.js: the bridge has no GaussianSplats (not graded)']]) { const f = $(e); if (f && !f.textContent.includes('not graded')) f.textContent += ' · ' + why; }
+    const drew = (eng, how) => (eng.splats && eng.splats.length ? `${how}: ${eng.splats.join('; ')} (drawn, not graded)` : `${how}: no splats drawn (not graded)`);
+    for (const [e, why] of [['fB', drew(XITE, 'X_ITE, arrays filled from the page\'s JS SPZ decoder')], ['fC', drew(BAB, 'Babylon, its own SPZ loader beside the glTF bridge')], ['fD', 'three.js: the bridge has no GaussianSplats (not graded)']]) { const f = $(e); if (f && !f.textContent.includes('not graded')) f.textContent += ' · ' + why; }
     if (!WGPU.v || typeof WGPU.v.splat_place !== 'function') return this.add({ name: '15 · Captured splats (x3d.wgpu)', pass: false, verdict: 'FAR', detail: WGPU.v ? 'this x3d-web build has no splat_place' : 'no WebGPU in this browser' });
     const read = () => caps.map((c) => ({ c, p: WGPU.v.splat_place('GS_' + c.name) }));
     const judge = (rows) => {
@@ -560,7 +588,10 @@ const Referee = (window.Referee = {
     if (!rt.ok) return this.add({ control, name: control ? '5c · one USD point moved' : '5 · USD round trip', pass: false, verdict: 'ERROR', detail: rt.error });
     const d = M3.geomDiff(S.doc, rt.x3d), anim = S.census.behaviour ? `; behaviour: Blender imported frames ${rt.stats.frame_range.join('–')} and exported at frame ${rt.stats.exported_at_frame}, and the re-export ${/CoordinateInterpolator/.test(rt.x3d) ? 'carries' : 'has no'} CoordinateInterpolator` : '';
     const detail = `X3D → USD (x3d.nVidia) → Blender's USD importer → x3d-blender-io: triangles ${d.triangles.join('/')}, area Δ ${(d.areaRel * 100).toFixed(4)}%, bounds Δ ${d.bounds.toExponential(1)} m, worst centroid distance ${d.near.toExponential(1)} m (tolerance 1e-4); lights ${d.lights.join('/')}; materials ${d.colours[0].length}/${d.colours[1].length} distinct${anim}`;
+    if (control && d.triangles[0] === 0 && d.triangles[1] === 0) return this.add({ control: true, name: '5c · one USD point moved 0.25 m', pass: true, verdict: 'SKIP', detail: 'not applicable: no mesh point to move (triangles 0/0). Not counted.' });
     if (control) return this.add({ control: true, name: '5c · one USD point moved 0.25 m', pass: !d.ok, verdict: d.ok ? 'MISSED' : 'caught', detail: detail + ' (must be caught)' });
+    // nothing to compare when neither side has a triangle (G10: splats only, carried by witness 19 instead); one side empty is still FAR
+    if (d.triangles[0] === 0 && d.triangles[1] === 0) return this.add({ name: '5 · USD round trip (geometry)', pass: true, verdict: 'SKIP', detail: 'not applicable: no mesh geometry on either side (triangles 0/0); the splats go through witness 19. Not counted.' });
     this.add({ name: '5 · USD round trip (geometry)', pass: d.ok, verdict: d.ok ? 'AGREE' : 'FAR', detail });
     S.rt = { d, stats: rt.stats };
   },

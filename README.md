@@ -45,6 +45,7 @@ Since the first snapshot (same day, later):
 - **RigidBodyPhysics → UsdPhysics.** x3d.nVidia refuses a scene with a RigidBodyCollection, so the hub writes the physics back as its own USD layer. Witness 18 reads it back against the X3D; control 18c swaps two masses and must be caught. Tile H compares Blender (Bullet), X3D and UsdPhysics row by row, with live energy figures measured from the baked keys.
 - **Library.** 84 authored scenes (`source/library`), from the public [x3d.director](https://github.com/hagsmac/x3d.director) suite and Large set, can be routed through Blender. Plus three node-graph showcases, G7–G9.
 - **G10, the Pantheon interior.** A 500,000-splat World Labs Marble capture (the file itself is not shipped) is routed through Blender. Witness 19 writes X3D GaussianSplats into OpenUSD 26.08's own splat schema (ParticleField3DGaussianSplat) and reads it back exactly.
+- **Splats in three engines.** X_ITE (arrays filled by a JS SPZ decoder), Babylon (its own SPZ loader) and x3d.wgpu now all draw G5 and G10; the Pantheon shows whole after a far-plane fix in x3d.wgpu (hagopjay/x3d.wgpu#16). The ROADMAP opens with ranked launch points; SPEC §8.1 logs X3D-Edit ingress through x3d.xray as future work.
 - **Bridges** (`source/bridges`). These are prototypes that have not been run: Unreal (editor Python, a Remote Control pusher, a C++ editor plugin) and X3D-Edit (Kotlin on X3DJSAIL). Both read the hub's `/api/bridge/manifest`.
 
 The recorded tour above predates these and does not include them.

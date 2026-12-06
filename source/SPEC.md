@@ -333,6 +333,53 @@ There are four scenes, each harder than the last. Each one is chosen to strain a
 
 **Done means:** one xray world round-trips through X3DJSAIL validation with results in the dock, and opens in X3D-Edit.
 
+### 8.1 X3D-Edit ingressed through x3d.xray, in real time (future development, logged 2026-12-05)
+
+The user's direction: X3D-Edit should be **heavily ingressed via x3d.xray, ideally in real time**. Egress (above)
+sends worlds out to X3D-Edit; ingress brings what an author does in X3D-Edit back in, live, through xray, so an edit
+there reaches Blender and every engine tile. Future work: nothing here is built.
+
+**What exists.** `bridges/x3d-edit/src/main/kotlin/Bridge.kt` (Kotlin, prototype, not compiled):
+
+- `pull`: the hub's manifest into an X3D-Edit workspace, plus a `<scene>.hub.x3d` baseline.
+- `check`: X3DJSAIL validate, a RigidBodyPhysics summary, and Java source export.
+- `watch`: diffs saves DEF by DEF and field by field. It prints the diff and sends nothing.
+
+The XML parser refuses external entities and DTD fetches.
+
+**Shape of the ingress** (designed in this session, then stopped by the user in favour of routing it through xray):
+
+1. **Watch, then normalise.**
+   - X3D-Edit saves; the watcher diffs against the baseline.
+   - Whitespace-only reformatting (X3D-Edit re-indents and re-spaces numbers) is not an edit.
+   - `containerField` is ignored.
+   - Each edit is `{kind: added|removed|changed, tag, def, field, before, after}`.
+2. **xray in the middle.** The edits go to x3d.xray first, not straight to the hub. xray records each batch as evidence: author, time, file sha256 before and after, and X3DJSAIL validate on the saved file. It then forwards the accepted edits. This makes xray the ledger of authoring, the mirror of its egress role.
+3. **Hub op `x3d-edit-return`.**
+   - Local only, no Origin header.
+   - Every DEF must exist in the current scene.
+   - Field names are refused unless they match `[A-Za-z][A-Za-z0-9_]*`.
+   - Each value is capped at 4 KiB, and a batch at a fixed number of edits.
+   - The hub keeps the batch, tile H shows it, and the link applies the fields Blender can take: Transform `translation`/`rotation`/`scale` and Material colours. Anything else is listed as "not applied".
+4. **Real time.**
+   - Save-driven first (WatchService).
+   - Later, a live channel from inside X3D-Edit: it is NetBeans-based, so a module could listen to its document model and stream field changes as they happen. Whether that model exposes change events is unknown [U].
+   - Edits then flow X3D-Edit → xray → hub → Blender → all engines, with the referee re-grading after each batch.
+5. **Module split** for when it is built: `X3dDom.kt` (parser, field map, diff: unit-testable without X3DJSAIL), `Hub.kt` (manifest client, local-host guard, return op), `Check.kt` (X3DJSAIL), `Main.kt` (CLI). Add JUnit tests for the diff, with whitespace-only saves as the negative case.
+
+**Witnesses for it:**
+
+- **Ingress witness:** an edit made in X3D-Edit arrives in Blender, and the next export carries it. Graded by DEF and field, with the value equal after normalisation.
+- **Control:** an edit naming a DEF the scene does not have must be refused by the hub.
+- **Control:** a whitespace-only save must produce zero edits.
+
+**Gates:**
+
+- JDK 21 and the X3DJSAIL jar are downloads and need a yes.
+- X3D-Edit itself is a download and needs a yes.
+- Any message to the X3D-Edit maintainers needs a yes.
+- Compiling the bridge was deferred by the user on 2026-12-05: "just build out the files without compiler", then "all future dev".
+
 ---
 
 ## 9. The live agent and the key

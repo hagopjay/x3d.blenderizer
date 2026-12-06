@@ -12,6 +12,30 @@ The order recommended at the end puts the free, local work first and the cloud s
 
 ---
 
+## Launch points (finalization pass, 2026-12-05)
+
+Where future work can start cold. Each names its first file, its first witness and control, and its gate. Ranked by
+value for cost: free and local first.
+
+| # | Launch point | Start in | First witness / control | Gate |
+|---|---|---|---|---|
+| 1 | **Loom procedure, done properly.** One `loom.receipt/1` per graded scene, x3d_mcp as the Grammar and Meaning witness (today it is not called at all), a debrief, and fold-back patches (LOOM-v1 steps 7–9 + POST) | `~/Projects/x3d/loom/v1/kit` (`loom receipt`, `loom foldback`); a hub op that runs x3d_mcp `validate_x3d` + `validate_semantic` on each export | witness 20: x3d_mcp verdict names its commit; control: an out-of-profile node must fail | free, local |
+| 2 | **Splat agreement across engines (15c).** X_ITE, Babylon and x3d.wgpu all draw G5 and G10 now, so their pixels can be compared | `page/honesty.mjs` `compare`/`grade`, the referee's `splats()` in `page/app.mjs` | 15c: p95 and >48 gate, tolerance written before the run (sorting differs, so NEAR is expected); control: opacities halved | free |
+| 3 | **three.js splats.** The last engine tile without them | `THREEJS.load` in `page/app.mjs`, mirroring `BAB.load`; a pinned splat renderer from jsdelivr, or the bridge's own | drawn, then joins 15c | free (CDN script) |
+| 4 | **The Pantheon mesh.** Atlas `splats2Mesh` on the `.spz` gives a mesh, which makes witness 1 (Blender vs X_ITE) gradeable for a splat world; a new witness compares the mesh silhouette with the splat render | `tools/atlas_mesh.py` (the runner; the review it came from is kept private) | silhouette IoU; control: mesh shifted | **[YES: WLT key + credit spend]** |
+| 5 | **Half-precision SH in the USD splat layer.** The lizard's layer is 175 MB as float32 | `tools/usd_stage.py` splat writer | witness 19 tolerances restated for half; control 19c unchanged | free |
+| 6 | **Library sweep debts.** 12 Large-scene errors from one cause (build timeout), ROUTEs growing in 7 scenes (6,533 → 7,188), witness 1 FAR on 5 scenes | `hub/hub.mjs` sweep and build timeout; x3d-blender-io exporter for ROUTEs | rerun the sweep; a ROUTE-count witness with a duplicated-ROUTE control | free |
+| 7 | **Exporter finding: G6's ramp collider has 0 triangles** | x3d-blender-io `_bake_rigid` / collider export | witness 18 adds collider triangle count; control: empty collider must fail | free; PR needs a yes |
+| 8 | **Unreal bridge, first run.** UE 5.6 is installed, so no spend | `bridges/unreal/python/blenderizer_unreal.py` (`load()`), then `remote_push.py --once` | Unreal capture graded against X_ITE; control: swapped material | free, local |
+| 9 | **X3D-Edit, ingressed through x3d.xray in real time** (future development; SPEC §8.1) | `bridges/x3d-edit` prototype; xray as the authoring ledger | ingress witness: an X3D-Edit edit reaches Blender and the next export; controls: unknown DEF refused, whitespace-only save = 0 edits | **[YES: JDK, jar, X3D-Edit downloads]** |
+| 10 | **Upstream returns.** x3d.wgpu `e0c0abc` (splat-aware camera framing) and PR hagopjay/x3d.wgpu#15; the public replay repo has no hagopjay copy yet | `work/wgpu-coordinterp` | the wgpu tests; a golden for a splats-only scene | **[YES: each push or PR]** |
+| 11 | **M7 interaction, M8 red team, M5a–c cloud** | sections below | as written below | M5a–c **[YES: spend]** |
+
+Known blind spots: Babylon's and X_ITE's splats are drawn, not graded; Blender shows a point proxy for splats, so
+witness 1 cannot grade a splat scene; the bridges have never run against Unreal or X3D-Edit.
+
+---
+
 ## Where M4 leaves things
 
 | Done | Open |
@@ -122,7 +146,7 @@ This is the headline NVIDIA story from SPEC §7.1.
    - The agent can steer it: "make 50 terrains where the slope rule selects 10–20 rocks".
    - This is where Blenderizer stops being a demo and becomes a data tool.
 
-### M5d — Unreal Engine 5.6 live link (spec-only today, by the user's decision; build on a yes)
+### M5d — Unreal Engine 5.6 live link (prototype bridge written in `bridges/unreal`, not yet run in Unreal)
 
 As SPEC §7.4:
 
@@ -146,7 +170,7 @@ As SPEC §7.5:
 
 The M4.5 morph-target work makes G4 animate here too, honestly labelled "baked clip". Unity is installed locally [K], so no spend. It lands in `hagopjay/x3d.unity_io` (push needs a yes).
 
-### M5f — X3D-Edit and X3DJSAIL **[YES: JDK download]**
+### M5f — X3D-Edit and X3DJSAIL **[YES: JDK download]** (prototype Kotlin bridge in `bridges/x3d-edit`, not compiled)
 
 - No Java runtime is on this Mac [K, M0].
 - With a yes, install JDK 21 (Temurin) and the X3DJSAIL 4.0 jar, giving filename, source and size first.
@@ -157,7 +181,7 @@ The M4.5 morph-target work makes G4 animate here too, honestly labelled "baked c
 
 ---
 
-## M6 — G5 splat world (the user's priority; waiting on the Atlas / World Labs files)
+## M6 — G5 splat world (largely done 2026-12-05: G5 + G10 graded, splats into USD; 15c, provenance and three.js still open)
 
 **Input.** The user's Atlas API work with World Labs, dropped in as files.
 
@@ -256,7 +280,7 @@ What the referee found, sent back to where it belongs:
 ## Recommended order
 
 1. **M4.5** — the key, the exporter install, morph targets, `usdchecker` as witness 10. Free and local.
-2. **M6 (G5 splats)** — as soon as the Atlas / World Labs files arrive. Free and local.
+2. **M6 remainder** — 15c splat agreement and three.js splats (launch points 2–3). Free and local. The Loom procedure (launch point 1) comes before both.
 3. **M8 red team** — cheap, and it makes everything after it more trustworthy.
 4. **M7 interaction.**
 5. **M5f X3D-Edit** (download yes). **M5d / M5e** Unreal and Unity only if the user lifts "spec only"; both are installed, so no spend.

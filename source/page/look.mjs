@@ -27,9 +27,12 @@ export const LOOK = {
     p.imageProcessingEnabled = true; const ip = p.imageProcessing;
     ip.toneMappingEnabled = o.tone !== 'off';
     ip.toneMappingType = { aces: B.ImageProcessingConfiguration.TONEMAPPING_ACES, neutral: B.ImageProcessingConfiguration.TONEMAPPING_KHR_PBR_NEUTRAL ?? B.ImageProcessingConfiguration.TONEMAPPING_STANDARD, standard: B.ImageProcessingConfiguration.TONEMAPPING_STANDARD }[o.tone] ?? B.ImageProcessingConfiguration.TONEMAPPING_ACES;
-    ip.exposure = o.exposure; ip.contrast = o.contrast;
+    // Gaussian splats carry baked, display-ready colour: the mesh look (exposure 2, bloom, contrast) blows them out. A scene
+    // with splats keeps tone mapping and FXAA but draws at exposure 1, contrast 1, no bloom.
+    const splats = s.meshes.some((m) => m.getClassName && m.getClassName() === 'GaussianSplattingMesh');
+    ip.exposure = splats ? 1 : o.exposure; ip.contrast = splats ? 1 : o.contrast;
     ip.vignetteEnabled = o.vignette; ip.vignetteWeight = 1.6; ip.vignetteStretch = 0.4; ip.vignetteColor = new B.Color4(0, 0, 0, 0);
-    p.bloomEnabled = o.bloom; p.bloomWeight = o.bloomWeight; p.bloomThreshold = o.bloomThreshold; p.bloomKernel = 64; p.bloomScale = 0.5;
+    p.bloomEnabled = o.bloom && !splats; p.bloomWeight = o.bloomWeight; p.bloomThreshold = o.bloomThreshold; p.bloomKernel = 64; p.bloomScale = 0.5;
     p.sharpenEnabled = o.sharpen; if (o.sharpen) p.sharpen.edgeAmount = 0.35;
     p.grainEnabled = o.grain; if (o.grain) { p.grain.intensity = 8; p.grain.animated = true; }
     p.chromaticAberrationEnabled = o.chroma; if (o.chroma) p.chromaticAberration.aberrationAmount = 18;

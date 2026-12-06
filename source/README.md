@@ -368,3 +368,26 @@ Not done: baked presets for G7–G9, so in simulated mode (Blender down) they ca
   or a pause after a timeout. ROUTEs still grow in 7 scenes (6,533 authored → 7,188 after the round trip). That is
   the exporter, not the leak. Not investigated.
 
+## Splats in three engines, the far plane, and a finalization pass (2026-12-05, night)
+
+- **The Pantheon only showed its floor in x3d.wgpu.** The orbit camera's far plane is `distance + 4 × scene radius`,
+  and the radius came from mesh draws only. A splats-only scene had an empty box, so the world was cut a few metres
+  from the camera. Fixed in x3d.wgpu (`camera_for` now unions `Scene::splat_bounds()`, the splat centres through each
+  cloud's Transform), commit `e0c0abc` on the local `coord-interp` branch of `work/wgpu-coordinterp`, not pushed.
+  `vendor/x3d-web` is rebuilt from it (gitignored; the previous build is kept in `out/x3d-web-pre-splatbounds`).
+- **X_ITE and Babylon draw the splats now, not only x3d.wgpu.** X_ITE 16.9's `GaussianSplats` has no `url` field (its
+  fields are the arrays), so `page/spz.mjs`, a JS port of `spzlite.py`, decodes the SPZ and fills them, using X_ITE's
+  own conventions from its PLY reader (linear scales, opacity 0–1, raw SH DC, quaternions x y z w). Babylon 9.32 reads
+  the `.spz` with its own loader beside the glTF bridge. That loader flips y for display, so the page undoes it and
+  hangs the cloud on the empty `GS_*` node the bridge carried, where the X3D's Transforms place it. Babylon's
+  mesh look (exposure 2, bloom, contrast 1.45) blew the splats out, so a scene with splats draws at exposure 1,
+  contrast 1, no bloom. Both are **drawn, not graded**. Babylon reports 786,240 for the lizard's 786,233, a multiple of 16
+  and likely padding; the footer shows both numbers. three.js still draws no splats.
+- **G10 camera** stands inside the rotunda: a circle fitted to the wall band of the splats gives centre (−2.1, −2.8),
+  radius 11, floor at y −1. A drag may now tilt to −1.2 rad, so the dome and oculus can be seen.
+- **Witness 5 and control 5c** are SKIP, not counted, when neither side has a triangle (G5, G10). Before, two empty
+  boxes gave a NaN bounds error that read as FAR, and 5c's "caught" was the same NaN, not a catch. A scene where only
+  one side has triangles is still FAR.
+- **Agent budget:** 300 calls per rolling 24 h (was 120); 20 per hour unchanged.
+- **Re-checked after the change:** G10 6/6 witnesses, 5/5 controls; G5 6/6, 5/5; G1 6/6, 7/7. The library sweep was
+  not rerun.

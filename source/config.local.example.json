@@ -1,6 +1,7 @@
 {
   "nvidia_key": "",
   "per_hour": 12,
-  "per_day": 120,
-  "cosmos_every": 3
+  "per_day": 300,
+  "cosmos_every": 3,
+  "worldlabs_key": ""
 }

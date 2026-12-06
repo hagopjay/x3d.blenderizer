@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 const API = 'https://integrate.api.nvidia.com/v1/chat/completions';
 // cosmos-reason2-8b is listed for this key but answers 404 "function not found for account" (2026-12-04); the user chose
 // Nemotron 3.5 Super VL as a labelled stand-in. Setting critic back in config.local.json restores Cosmos once it is callable.
-const DEFAULTS = { model: 'nvidia/nemotron-3.5-lightning-30b-a3b', escalate: 'nvidia/nemotron-3-ultra-550b-a55b', critic: 'nvidia/nemotron-3.5-super-vl-120b-a12b', critic_stands_in_for: 'nvidia/cosmos-reason2-8b', per_hour: 12, per_day: 120, cosmos_every: 3, min_gap_s: 55 };
+const DEFAULTS = { model: 'nvidia/nemotron-3.5-lightning-30b-a3b', escalate: 'nvidia/nemotron-3-ultra-550b-a55b', critic: 'nvidia/nemotron-3.5-super-vl-120b-a12b', critic_stands_in_for: 'nvidia/cosmos-reason2-8b', per_hour: 12, per_day: 300, cosmos_every: 3, min_gap_s: 55 };
 export const KEY_RE = /nvapi-[A-Za-z0-9_-]{20,}/;
 
 export function loadConfig(root) {

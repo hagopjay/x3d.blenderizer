@@ -22,7 +22,7 @@ const sha = (s) => createHash('sha256').update(s).digest('hex');
 const CACHE = join(ROOT, 'cache'); mkdirSync(CACHE, { recursive: true });
 export const DEFAULT_CAM = { target: [0, 0.55, 0], yaw: 0.6, pitch: 0.62, dist: 6.4, fov: 0.7854 };
 // G5's captures are whole small worlds (a garden, a lawn): framed the way the Dec 2 x3d.wgpu orbit framed them
-const SCENE_CAM = { G10: { target: [0, 0.3, -1.5], yaw: 0, pitch: 0.12, dist: 1.6, fov: 1.2 },   // inside the rotunda, facing the apse
+const SCENE_CAM = { G10: { target: [-2.1, 4, -2.8], yaw: 0, pitch: -0.2, dist: 8, fov: 1.2 },   // inside the rotunda: wall circle fitted to the splats (centre -2.1 -2.8, r 11, floor y -1); eye 2.4 up, looking a little up
   G5: { target: [0, 0.4, 0], yaw: 0.8, pitch: 0.3, dist: 5.6, fov: 0.8 }, G6: { target: [1.2, 0.7, 0], yaw: 0.35, pitch: 0.42, dist: 8.6, fov: 0.7854 },
   G7: { target: [0, 0, 0], yaw: 0.5, pitch: 0.8, dist: 7.6, fov: 0.7854 }, G8: { target: [0, 0.35, 0], yaw: 0.6, pitch: 0.62, dist: 9.4, fov: 0.7854 }, G9: { target: [0, 1.4, 0], yaw: 0.7, pitch: 0.48, dist: 21, fov: 0.7854 } };
 // the library: authored X3D scenes (library/index.json, built by tools/library-index.mjs) that Blender imports and re-exports

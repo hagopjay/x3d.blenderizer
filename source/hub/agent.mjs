@@ -123,8 +123,8 @@ function prompt(snap) {
 }
 // Nemotron reasons before answering unless told not to; the first live tick spent all 300 tokens reasoning and replied with nothing.
 // The prompt prefix /no_think did not stop it; chat_template_kwargs did (NVIDIA API usage.reasoning_tokens 300 -> 0, 2026-12-04).
-async function chat(key, model, messages, max_tokens = 300, { think = false } = {}) {
-  const body = { model, messages, temperature: 0.4, max_tokens, ...(think ? {} : { chat_template_kwargs: { enable_thinking: false } }) };
+export async function chat(key, model, messages, max_tokens = 300, { think = false, temperature = 0.4 } = {}) {
+  const body = { model, messages, temperature, max_tokens, ...(think ? {} : { chat_template_kwargs: { enable_thinking: false } }) };
   const t0 = Date.now(), r = await fetch(API, { method: 'POST', headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(90000) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`${model} answered HTTP ${r.status}: ${String(j.detail || j.error?.message || j.title || '').slice(0, 200)}`);

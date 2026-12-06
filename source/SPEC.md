@@ -435,6 +435,7 @@ The XML parser refuses external entities and DTD fetches.
 | Agent schema | 100 % of applied changes pass the schema | A deliberately malformed reply is refused, not applied |
 | Key tripwire | No `nvapi-` in any tracked or published byte | Planted fake key → commit blocked |
 | Fallback label | Simulated mode always says SIMULATED | Kill Blender mid-session → label appears within 2 s |
+| 20 · Package opens on its own (tile H) | The endpoint package, hard-linked into a folder of its own and opened by pxr from there alone, composes the hub's stage: every layer it uses inside the folder, no sublayer missing, the same prim types, applied schemas and time-sampled attributes | 20c: the same package without x3d.nVidia's base layer → missing sublayer and a different stage |
 
 Numbers are never quoted without the instrument that produced them; every verdict names its engine, version and scene hash.
 

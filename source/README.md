@@ -421,3 +421,27 @@ Not done: baked presets for G7–G9, so in simulated mode (Blender down) they ca
 - **Known margins:** control 15gc on G11 passes at 14.3% lit against a 15% ceiling, because the glowing florets light
   pixels too. It needs a florets-only baseline for mixed scenes. The exporter writes Blender's sun (strength 3) as X3D
   intensity 1; X3D 4.0 allows more, which would let a physically lit engine match Blender's brightness.
+
+## Tiles F, H and J: the stage you can take apart, packages that open alone, and a muse (2026-12-05, after midnight UTC)
+
+- **Witness 20, tile H.** Each endpoint package is hard-linked into a folder of its own and opened by pxr from there
+  alone. It must compose the hub's stage: every layer inside the folder, no sublayer missing, the same prim types,
+  schemas and animated attributes. Control 20c drops x3d.nVidia's base layer and is caught (G11: 1,206 Xforms → 0).
+  Finding it fixed: the Omniverse and Isaac packages used to ship only `scene.usda` (x3d.nVidia's layer), without the
+  stage root, the UsdPhysics layer or the splat layer. They now carry the whole stack under the names its sublayer paths use.
+- **Tile H pipeline.** Blender → X3D → x3d.nVidia → composed stage → each endpoint, as one measured picture, plus a
+  **preflight** board of local probes (UE 5.6 installed; Remote Control port 30010 closed; no X3DJSAIL jar or JDK;
+  Unity installed; NVIDIA key configured). Probes only read this Mac; nothing is sent.
+- **Tile F.** A new **opinions** tab draws every prim against every layer (which layers hold a spec, which one wins).
+  The layer stack now says what muting each layer takes away, measured by pxr (`UsdStage.MuteLayer`). Muting the
+  base layer leaves 0 prims: the splat layer holds only `over`s and cannot stand alone.
+- **15g / 15gc in mixed scenes.** The splats are graded on what they add over a meshes-only baseline of the same view
+  (G11: 93.1% lit, baseline 40.2%, the splats add 52.9 points). The control shrinks the capture to 1% and is caught (0.0 points).
+- **The muse (tile J) and x3d.accret.** A second agent (Nemotron 3 Ultra) proposes one idea, or fuses two, every
+  20–30 minutes while the page is open, from the SPEC, the ROADMAP launch points, the Loom's laws and loop, and the live
+  verdicts. Each idea must name a witness and a failing control; repeats are refused. `accret/ideas.jsonl` is
+  append-only; keep / built / drop are appended reactions that steer the next turn. Model output: proposals, not facts.
+- **The HUD toggle** now hides the overlay (`.eng canvas { display: block }` was outranking `[hidden]`).
+
+G11 after this round: 9/9 witnesses, 12/12 controls caught (the referee's own tally). Not rerun this round: the
+other scenes and the library sweep.

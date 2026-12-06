@@ -56,14 +56,26 @@ function conceptMap(full, st, usd) {
   return { rows, usdOnly };
 }
 
+/** What muting one layer takes away, measured by pxr on the package (tools/usd_package.py): counts before and after. */
+function muteLine(full, mu) {
+  const sum = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0), parts = [];
+  const dp = mu.prims - full.prims; if (dp) parts.push(`${dp} prims`);
+  const ds = sum(mu.schemas) - sum(full.schemas); if (ds) parts.push(`${ds} schemas`);
+  const dt = mu.timeSampled - full.timeSampled; if (dt) parts.push(`${dt} animated attributes`);
+  const da = mu.props - full.props; if (da) parts.push(`${da} authored properties`);
+  const lostTypes = Object.keys(full.types).filter((t) => !(mu.types || {})[t]); if (lostTypes.length) parts.push('no ' + lostTypes.slice(0, 3).join(', '));
+  return 'muted (pxr): ' + (parts.length ? parts.join(', ') : 'nothing changes: every opinion here is also held by another layer');
+}
+
 export function renderUsd(box, st, ctx) {
   const tabs = box.querySelector('#usd-tabs'), body = box.querySelector('#usd-body');
   let tab = ctx.tab || 'stage', sel = ctx.sel || (st.prims.find((p) => p.schemas.some((s) => s.startsWith('Physics')) && p.props.length) || st.prims[0] || {}).path, filter = '';
+  const draw0 = () => draw();
   const draw = () => {
     tabs.textContent = '';
-    for (const [k, t] of [['stage', 'stage'], ['map', 'X3D ⇄ USD'], ['text', '.usda']]) { const b = el('button', 'tab' + (k === tab ? ' on' : ''), t); b.onclick = () => { tab = ctx.tab = k; draw(); }; tabs.append(b); }
+    for (const [k, t] of [['stage', 'stage'], ['opinions', 'opinions'], ['map', 'X3D ⇄ USD'], ['text', '.usda']]) { const b = el('button', 'tab' + (k === tab ? ' on' : ''), t); b.onclick = () => { tab = ctx.tab = k; draw(); }; tabs.append(b); }
     body.textContent = ''; body.className = 'usd-' + tab;
-    if (tab === 'stage') stage(); else if (tab === 'map') map(); else text();
+    if (tab === 'stage') stage(); else if (tab === 'opinions') opinions(); else if (tab === 'map') map(); else text();
   };
   const layerUrl = (l) => (/\.physics\.usda$|\.stage\.usda$|\.splats\.usdc$/.test(l.name) ? '/api/usdlayer/' + l.name : '/api/usda/' + ctx.sha);
   function stage() {
@@ -72,6 +84,8 @@ export function renderUsd(box, st, ctx) {
     st.layers.forEach((l, i) => {
       const r = el('div', 'layer'), a = el('a', null, l.name.replace(/^([0-9a-f]{8})[0-9a-f]+/, '$1…')); a.href = layerUrl(l); a.target = '_blank';
       r.append(el('span', 'n', String(i)), a, el('small', null, `${l.role} · ${l.primSpecs} prim specs, ${l.propertySpecs} property specs`)); ls.append(r);
+      const mu = ctx.mute && ctx.full && ctx.mute.find((m) => m.layer === l.name);
+      if (mu) r.append(el('small', 'mutewhat', muteLine(ctx.full, mu)));
     });
     const phys = st.layers.find((l) => /\.physics\.usda$/.test(l.name));
     if (phys) {
@@ -107,6 +121,34 @@ export function renderUsd(box, st, ctx) {
       else right.append(t);
     }
     body.append(left, right);
+  }
+  function opinions() {
+    // prims down, layers across: a cell is filled where the layer holds a spec for the prim; the strongest is the bright one.
+    // Read from the composed stage (Usd.Prim.GetPrimStack per prim), up to the 1,500 prims usd_stage.py lists.
+    const L = st.layers.map((l) => l.name), short = (n) => n.replace(/^([0-9a-f]{8})[0-9a-f]+/, '$1…');
+    const col = (n) => (/\.physics\.usda$/.test(n) ? '#e5b84b' : /\.splats\.usdc$/.test(n) ? '#c78bdc' : /\.stage\.usda$/.test(n) ? '#9b978f' : '#6cb6dc');
+    const per = L.map((n) => st.prims.filter((p) => p.specs.includes(n)).length), wins = L.map((n) => st.prims.filter((p) => p.specs[0] === n).length);
+    const multi = st.prims.filter((p) => p.specs.length > 1).length, stacked = st.prims.reduce((a, p) => a + p.props.filter((q) => q.from.length > 1).length, 0);
+    const head = el('div', 'cap', `${st.prims.length} prims × ${L.length} layers · ${multi} prims composed from more than one layer · ${stacked} properties with opinions in more than one layer (the weaker ones stay readable)`);
+    const leg = el('div', 'oplegend'); L.forEach((n, i) => { const k = el('span'); k.style.borderColor = col(n); k.textContent = `${i} ${short(n)} · specs on ${per[i]} prims · strongest on ${wins[i]}`; leg.append(k); });
+    const wrap = el('div', 'opwrap'), cv = el('canvas', 'opmat'), tip = el('div', 'optip'); wrap.append(cv, tip);
+    body.append(head, leg, wrap);
+    const draw = () => {
+      const W = wrap.clientWidth || 400, n = st.prims.length, cell = Math.max(2, Math.min(9, Math.floor(1800 / Math.max(1, n)))), lw = 26, d = Math.min(devicePixelRatio || 1, 2);
+      const cols = Math.max(1, Math.floor((W - 4) / (lw * L.length + 10))), rows = Math.ceil(n / cols), H = rows * cell + 4;
+      cv.width = W * d; cv.height = H * d; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+      const g = cv.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H);
+      st.prims.forEach((p, i) => {
+        const c = Math.floor(i / rows), r = i % rows, x0 = 2 + c * (lw * L.length + 10), y = 2 + r * cell;
+        L.forEach((nm, j) => { const at = p.specs.indexOf(nm); if (at < 0) { g.fillStyle = '#ffffff08'; } else { g.fillStyle = col(nm); g.globalAlpha = at === 0 ? 1 : 0.35; } g.fillRect(x0 + j * lw, y, lw - 2, Math.max(1, cell - 1)); g.globalAlpha = 1; });
+        if (p.path === sel) { g.strokeStyle = '#fff'; g.strokeRect(x0 - 1, y - 0.5, lw * L.length, cell); }
+      });
+      cv.onmousemove = (e) => { const b = cv.getBoundingClientRect(), c = Math.floor((e.clientX - b.left - 2) / (lw * L.length + 10)), r = Math.floor((e.clientY - b.top - 2) / cell), p = st.prims[c * rows + r];
+        if (!p) { tip.hidden = true; return; } tip.hidden = false; tip.textContent = `${p.type} ${p.path} · opinions: ${p.specs.map(short).join(' › ')}`; tip.style.left = (e.clientX - b.left + 12) + 'px'; tip.style.top = (e.clientY - b.top + 8) + 'px'; };
+      cv.onmouseleave = () => { tip.hidden = true; };
+      cv.onclick = (e) => { const b = cv.getBoundingClientRect(), c = Math.floor((e.clientX - b.left - 2) / (lw * L.length + 10)), r = Math.floor((e.clientY - b.top - 2) / cell), p = st.prims[c * rows + r]; if (p) { sel = ctx.sel = p.path; tab = ctx.tab = 'stage'; draw0(); } };
+    };
+    requestAnimationFrame(draw);
   }
   function map() {
     const { rows, usdOnly } = conceptMap(ctx.x3d, st, ctx.usd);

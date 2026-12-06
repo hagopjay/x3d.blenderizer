@@ -9,7 +9,8 @@ import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { toUsd, roundTrip } from './usd.mjs';
 import { makeAgent, applyPatch } from './agent.mjs';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { makeMuse } from './muse.mjs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync, linkSync, copyFileSync, rmSync } from 'node:fs';
 import { join, resolve, dirname, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
@@ -150,6 +151,15 @@ function stageTree(text) {
   return { prims: nodes.length, types, timeSampled: (text.match(/\.timeSamples\s*=/g) || []).length, instanceable: (text.match(/instanceable\s*=\s*true/g) || []).length,
     references: (text.match(/prepend references|references\s*=/g) || []).length, top: nodes.filter((n) => n.depth <= 2).slice(0, 60), upAxis: (text.match(/upAxis\s*=\s*"(\w)"/) || [])[1], metersPerUnit: +((text.match(/metersPerUnit\s*=\s*([\d.]+)/) || [])[1] || 0) };
 }
+const shaMemo = new Map();
+function fileSha(f) { const k = f + '|' + statSync(f).mtimeMs; if (!shaMemo.has(k)) shaMemo.set(k, sha(readFileSync(f))); return shaMemo.get(k); }
+/** The composed stage's files, strongest root first, under the names its sublayer paths use (an endpoint must keep them). */
+function stackFiles(key, baseSha) {
+  const dir = join(CACHE, 'usd'), out = [], base = baseSha && usdaBySha.get(baseSha);
+  for (const [role, n] of [['usd-stage', key + '.stage.usda'], ['usd-physics', key + '.physics.usda'], ['usd-splats', key + '.splats.usdc']]) if (existsSync(join(dir, n))) out.push({ role, name: n, path: join(dir, n) });
+  if (base) out.push({ role: 'usd-base', name: baseSha + '.usda', path: base });
+  return out;
+}
 /** The bridge sources in bridges/<name>/, for tile H: file, bytes, sha (they are shown, never run by the hub). */
 function bridgeFiles(name) {
   const root = join(ROOT, 'bridges', name), out = [];
@@ -208,6 +218,25 @@ async function usdOp(req) {
       catch { ok({ ok: false, error: (String(errout) || String(err)).trim().split('\n').slice(-3).join(' ') }); }   // failures are not cached
     }));
   }
+  if (req.op === 'package-check') {   // witness 20: the endpoint package, alone in its own folder, composes the hub's stage
+    const base = usdaBySha.get(req.sha); if (!base) throw new Error('unknown usda ' + req.sha);
+    if (typeof req.x3d !== 'string') throw new Error('x3d text required');
+    const key = sha(req.x3d), dir = join(CACHE, 'usd'), stJson = join(dir, key + '.stage.json');
+    if (!existsSync(stJson)) throw new Error('compose the stage first (tile F)');
+    const layers = stackFiles(key, req.sha), pkg = join(CACHE, 'packages', key.slice(0, 16) + (req.omit ? '-omit' : ''));
+    rmSync(pkg, { recursive: true, force: true }); mkdirSync(pkg, { recursive: true });
+    // hard links: the package holds real files under the names an endpoint receives (the splat layer can be 100+ MB)
+    const put = layers.filter((l) => !(req.omit && l.role === 'usd-base'));
+    for (const l of put) { try { linkSync(l.path, join(pkg, l.name)); } catch { copyFileSync(l.path, join(pkg, l.name)); } }
+    const root = layers.find((l) => l.role === 'usd-stage');
+    return new Promise((ok) => execFile(USDCFG.python, [join(ROOT, 'tools', 'usd_package.py'), pkg, root.name], { env: { ...process.env, PYTHONPATH: USDCFG.pxr }, timeout: 180000, maxBuffer: 16e6 }, (err, out, errout) => {
+      let r; try { r = JSON.parse(String(out).trim().split('\n').pop()); } catch { return ok({ ok: false, error: (String(errout) || String(err)).trim().split('\n').slice(-3).join(' ') }); }
+      const st = JSON.parse(readFileSync(stJson, 'utf8')), want = st.counts, got = r.counts || { types: {}, schemas: {} };
+      const diff = (a = {}, b = {}) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => (a[k] || 0) !== (b[k] || 0)).map((k) => `${k} ${a[k] || 0}→${b[k] || 0}`);
+      const d = [...diff(want.types, got.types), ...diff(want.schemas, got.schemas), ...(want.timeSampled !== got.timeSampled ? [`timeSampled ${want.timeSampled}→${got.timeSampled}`] : [])];
+      ok({ ...r, ok: true, alone: !!r.ok, resolved: r.resolved || [], missing: r.missing || [], outside: r.outside || [], mute: r.mute || [], counts: r.counts || { prims: 0, types: {}, schemas: {}, timeSampled: 0 }, omitted: req.omit ? 'usd-base' : null, layers: put.map((l) => ({ role: l.role, name: l.name, bytes: statSync(l.path).size })), diff: d, same: !!r.ok && !d.length });   // ok = the hub answered; alone = pxr's verdict
+    }));
+  }
   if (req.op === 'usdvalidate') {   // witness 10: OpenUSD's own validators; the control strips the stage metadata
     let path = usdaBySha.get(req.sha); if (!path) throw new Error('unknown usda ' + req.sha);
     if (req.corrupt) { const t = readFileSync(path, 'utf8'), bad = t.replace(/^\s*(upAxis|metersPerUnit)\s*=.*$/gm, ''); if (bad === t) throw new Error('no stage metadata to strip'); path = join(CACHE, 'usd', req.sha + '.nometa.usda'); writeFileSync(path, bad); }
@@ -232,15 +261,36 @@ async function usdOp(req) {
     const tally = d.cases.reduce((a, c) => ((a[c.status] = (a[c.status] || 0) + 1), a), {});
     return { ok: true, receipt: f, date: d.date, tally, cases: d.cases.length, lost: d.cases.filter((c) => c.status !== 'pass').map((c) => c.name || c.id) };
   }
+  if (req.op === 'preflight') {   // tile H: what is ready on THIS Mac for each endpoint. Local probes only: files, one localhost port
+    const port = (n) => new Promise((ok) => { const c = net.connect({ host: '127.0.0.1', port: n }); const done = (v) => { c.destroy(); ok(v); }; c.once('connect', () => done(true)); c.once('error', () => done(false)); c.setTimeout(400, () => done(false)); });
+    const java = await new Promise((ok) => execFile('/usr/libexec/java_home', [], { timeout: 3000 }, (e, out) => ok(e ? null : String(out).trim())));
+    const ue = ['/Users/Shared/Epic Games/UE_5.6'].find((d) => existsSync(d)), jars = existsSync(join(ROOT, 'bridges/x3d-edit/libs')) ? readdirSync(join(ROOT, 'bridges/x3d-edit/libs')).filter((n) => /\.jar$/.test(n)) : [];
+    const unity = ['/Applications/Unity Hub.app', '/Applications/Unity'].find((d) => existsSync(d)), x3dedit = ['/Applications/X3D-Edit.app', join(homedir(), 'X3D-Edit')].find((d) => existsSync(d));
+    const k = agent.info().mode, rc = await port(30010);
+    const R = (endpoint, check, ok, how) => ({ endpoint, check, ok, how });
+    return { ok: true, at: new Date().toISOString(), rows: [
+      R('Unreal 5.6', 'engine installed', !!ue, ue ? 'found /Users/Shared/Epic Games/UE_5.6' : 'no UE_5.6 under /Users/Shared/Epic Games'),
+      R('Unreal 5.6', 'Remote Control listening', rc, rc ? '127.0.0.1:30010 accepted a connection' : '127.0.0.1:30010 closed: start the editor with the Remote Control plugin to run remote_push.py'),
+      R('X3D-Edit', 'X3DJSAIL jar in libs/', jars.length > 0, jars.length ? jars.join(', ') : 'none: the bridge compiles without running until the jar is added (a download, needs a yes)'),
+      R('X3D-Edit', 'Java runtime', !!java, java ? 'java_home: ' + java.replace(homedir(), '~') : '/usr/libexec/java_home found no JDK'),
+      R('X3D-Edit', 'X3D-Edit installed', !!x3dedit, x3dedit ? 'found ' + x3dedit.replace(homedir(), '~') : 'not found in /Applications or ~/X3D-Edit'),
+      R('Unity 6000.2', 'Unity installed', !!unity, unity ? 'found ' + unity : 'no Unity Hub in /Applications'),
+      R('Cosmos', 'NVIDIA key configured', /live/.test(k), /live/.test(k) ? 'a key is configured (value not read here)' : 'no key: the agent runs SCRIPTED'),
+      R('Omniverse · Isaac', 'local install', false, 'cloud only in this plan (M5, needs a spend yes); the package is checked by witness 20 instead'),
+    ] };
+  }
   if (req.op === 'packages') {   // what each endpoint would receive for this scene: files, bytes, sha256 (no network, nothing sent)
     if (typeof req.x3d === 'string') bridgeScene = { scene: state.scene, x3d: req.x3d, sha: req.sha || null, at: new Date().toISOString() };   // what /api/bridge/* serves
     const usda = usdaBySha.get(req.sha), files = (list) => list.filter(Boolean).map(([n, b]) => ({ name: n, bytes: b.length, sha: sha(b).slice(0, 12) }));
     const u = usda ? readFileSync(usda) : null, x = Buffer.from(req.x3d || ''), rep = usda ? readFileSync(usda.replace(/\.usda$/, '.report.json')) : null;
     const P = (name, mode, list, note) => { const f = files(list); return { name, mode, files: f, hash: sha(f.map((q) => q.sha).join()).slice(0, 12), note }; };
+    // the whole composed stack, under the names its sublayer paths use; hashes memoised by path and mtime (the splat layer is big)
+    const stack = typeof req.x3d === 'string' ? stackFiles(sha(req.x3d), req.sha).map((l) => ({ name: l.name, role: l.role, bytes: statSync(l.path).size, sha: fileSha(l.path).slice(0, 12) })) : [];
+    const S2 = (name, mode, extra, note) => { const f = [...stack, ...files(extra)]; return { name, mode, files: f, hash: sha(f.map((q) => q.sha).join()).slice(0, 12), note, root: stack[0] && stack[0].name, check: 20 }; };
     return { ok: true, packages: [
-      P('Omniverse · OmniGraph', 'file hand-off', [u && ['scene.usda', u], rep && ['usd-report.json', rep]], 'cloud RTX needs a spend yes (M5)'),
-      P('Isaac Sim', 'file hand-off', [u && ['scene.usda', u]], 'PhysX schemas come with physics scenes (M5)'),
-      { ...P('Unreal 5.6', 'bridge prototype, not run', [u && ['scene.usda', u]], 'pulls /api/bridge/manifest; nothing is pushed to Unreal unless you run remote_push.py'),
+      S2('Omniverse · OmniGraph', 'file hand-off', [rep && ['usd-report.json', rep]], 'open the root layer; cloud RTX needs a spend yes (M5)'),
+      S2('Isaac Sim', 'file hand-off', [], 'UsdPhysics comes in its own layer with physics scenes; PhysX schemas would be added there (M5)'),
+      { ...S2('Unreal 5.6', 'bridge prototype, not run', [], 'pulls /api/bridge/manifest; nothing is pushed to Unreal unless you run remote_push.py'),
         bridge: bridgeFiles('unreal'), steps: [
           'manifest → the X3D, x3d.nVidia\'s layer, the UsdPhysics layer and the stage file, saved side by side in Saved/Blenderizer/<scene>/',
           'one UsdStageActor, root layer = the composed stage: Xforms, meshes, UsdPreviewSurface looks, lights, keyframes as time samples',
@@ -268,7 +318,8 @@ async function op0(req) {
   if (req.override != null && (typeof req.override !== 'object' || Array.isArray(req.override))) throw new Error('override must be an object');
   const sh = typeof req.scale_heights === 'number' && req.scale_heights > 0.5 && req.scale_heights < 2 ? req.scale_heights : null;
   if (req.op === 'splatformats') return splatFormats();
-  if (['usd', 'usdstage', 'roundtrip', 'conformance', 'packages', 'usdvalidate'].includes(req.op)) return usdOp(req);
+  if (['usd', 'usdstage', 'roundtrip', 'conformance', 'packages', 'usdvalidate', 'package-check', 'preflight'].includes(req.op)) return usdOp(req);
+  if (/^muse-/.test(req.op)) return museOp(req);
   if (/^agent-|^tripwire$|^x3dom-census$|^tour-|^replay-/.test(req.op)) return agentOp(req);
   if (req.op === 'rust') { if (typeof req.x3d !== 'string' || req.x3d.length > 64e6) throw new Error('x3d text required'); return rustCensus(req.x3d); }
   if (req.op === 'library') return { sets: LIBRARY.sets, built: LIBRARY.built, scenes: LIBRARY.scenes };
@@ -378,6 +429,15 @@ const agent = makeAgent({
     return { scene: state.scene, title: TITLES[state.scene], sha: sha(state.scene + '|' + pkey(params) + '|' + JSON.stringify(agentPatch)), params, presets, verdicts: lastVerdicts, behaviour };
   },
 });
+// ---------- the muse (tile J) and x3d.accret: ideas, two or three an hour, persisted and accreting (hub/muse.mjs) ----------
+const muse = makeMuse({ root: ROOT, cacheDir: CACHE, emit, watching: () => clients.size > 0,
+  snapshot: async () => ({ scene: state.scene, title: TITLES[state.scene] || state.scene, mode: state.mode, verdicts: lastVerdicts }) });
+async function museOp(req) {
+  if (req.op === 'muse-list') return muse.list();
+  if (req.op === 'muse-now') return { turn: await muse.now() };
+  if (req.op === 'muse-react') return { reaction: muse.react(String(req.id || ''), String(req.verdict || ''), req.note) };
+  throw new Error('unknown muse op');
+}
 async function agentOp(req) {
   const curParams = () => (state.mode === 'live' ? state.params : (simParams || baked(state.scene, 'presets').presets[0]).params);
   if (req.op === 'agent-info') return agent.info(state.scene, curParams());

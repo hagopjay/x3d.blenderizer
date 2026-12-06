@@ -11,6 +11,8 @@ import { renderUsd } from './usdpanel.mjs';
 import { physicsCard } from './physics.mjs';
 import { decodeSpz, fillXiteSplats } from './spz.mjs';
 import { wgpuHud } from './hud.mjs';
+import { pipeline, preflightBoard, packageBadge } from './dock.mjs';
+import { initMuse } from './muse.mjs';
 import { splatMesh } from './splats3.mjs';
 import { viewOnly, pngPixels, probePixels as probeOn, compare, grade, colourSwap } from './honesty.mjs';
 
@@ -303,14 +305,21 @@ async function usdLane() {
   await Referee.usdValidate(false);
   await Referee.physicsBridge(false);
   await Referee.splatBridge(false);
+  await Referee.packageCheck(false);
   await dock();
 }
 async function dock() {
   const p = await api({ op: 'packages', sha: S.usd && S.usd.sha, x3d: S.doc }), box = $('dock'); box.textContent = '';
+  S.preflight = await api({ op: 'preflight' }).catch(() => null);
+  const head = document.createElement('div'); head.className = 'dock-head';
+  head.append(pipeline({ scene: S.status && S.status.scene, mode: S.status && S.status.mode, x3dBytes: S.doc ? new Blob([S.doc]).size : 0, x3dSha: S.usd && S.usd.sha, usd: S.usd, stage: S.stage, packages: p.packages, pkgCheck: S.pkgCheck, preflight: S.preflight && S.preflight.rows }));
+  if (S.preflight) head.append(preflightBoard(S.preflight));
+  box.append(head);
   for (const k of p.packages) {
     const c = document.createElement('div'); c.className = 'card'; const b = document.createElement('b'); b.textContent = k.name; const m = document.createElement('span'); m.className = 'm ' + (/live/.test(k.mode) ? 'live' : /file/.test(k.mode) ? 'file' : ''); m.textContent = k.mode;
-    const ul = document.createElement('ul'); for (const f of k.files) { const li = document.createElement('li'); li.textContent = `${f.name} · ${(f.bytes / 1024).toFixed(0)} KiB · ${f.sha}`; ul.append(li); }
-    const sm = document.createElement('small'); sm.textContent = (k.files.length ? `package ${k.hash} · ` : '') + k.note; c.append(b, m, ul, sm);
+    const ul = document.createElement('ul'); for (const f of k.files) { const li = document.createElement('li'); li.textContent = `${f.name.replace(/^([0-9a-f]{8})[0-9a-f]+/, '$1…')} · ${f.bytes >= 1048576 ? (f.bytes / 1048576).toFixed(1) + ' MiB' : (f.bytes / 1024).toFixed(0) + ' KiB'} · ${f.sha}`; ul.append(li); }
+    const sm = document.createElement('small'); sm.textContent = (k.files.length ? `package ${k.hash}${k.root ? ' · open ' + k.root.replace(/^([0-9a-f]{8})[0-9a-f]+/, '$1…') : ''} · ` : '') + k.note; c.append(b, m, ul, sm);
+    const badge = packageBadge(k, S.pkgCheck); if (badge) c.append(badge);
     if (k.steps) { c.classList.add('bridge'); const ol = document.createElement('ol'); for (const t of k.steps) { const li = document.createElement('li'); li.textContent = t; ol.append(li); } c.append(ol); }
     if (k.bridge && k.bridge.length) { const d = document.createElement('details'), su = document.createElement('summary'); su.textContent = `bridge source: ${k.bridge.length} files, ${k.bridge.reduce((a, f) => a + f.lines, 0)} lines (bridges/)`; d.append(su); const ul2 = document.createElement('ul'); for (const f of k.bridge) { const li = document.createElement('li'); li.textContent = `${f.name} · ${f.lines} lines · ${f.sha}`; ul2.append(li); } d.append(ul2); c.append(d); }
     box.append(c);
@@ -422,16 +431,25 @@ const Referee = (window.Referee = {
       return { count, deg, wantDeg, place, countOk: count.every((x) => x.got === x.want) && deg === wantDeg, placeOk: place.every((x) => x.d <= 1e-3) };
     };
     const lit = () => { WGPU.gradeCam(); WGPU.v.frame(0); return grab($('wgpu')).lit; };
+    // mixed scenes (G11): the meshes light pixels too, so the splats are graded on what they ADD over a meshes-only baseline,
+    // rendered once from the same document without its GaussianSplats. Splat-only scenes have no mesh: the baseline is 0.
+    const noSplats = S.doc.replace(/\s*<GaussianSplats [^>]*\/>/g, ''), mixed = /<Shape\b/.test(noSplats);
+    let base = 0; if (mixed) { await WGPU.load(noSplats); await raf2(); base = lit(); await WGPU.load(S.doc); await raf2(); }
+    const baseTxt = mixed ? ` over a meshes-only baseline of ${(base * 100).toFixed(1)}% (same view, GaussianSplats removed)` : '';
     const j = judge(read()), l = lit();
     this.add({ name: '15a · Splat count (two decoders)', pass: j.countOk, verdict: j.countOk ? 'AGREE' : 'FAR', detail: j.count.map((x) => `${x.name}: Blender (Python ${x.dec}) ${x.want.toLocaleString()}, x3d.wgpu (Rust) ${x.got === null ? 'none' : x.got.toLocaleString()}`).join('; ') + `; SH degree ${j.deg} (Blender's decoder read ${j.wantDeg} from the file)` });
     this.add({ name: '15b · Placement', pass: j.placeOk, verdict: j.placeOk ? 'AGREE' : 'FAR', detail: j.place.map((x) => `${x.name}: |x3d.wgpu world centre − Blender's| ${x.d.toExponential(1)}`).join('; ') + " (centre = per-axis median of all splats through the capture's Transform; tolerance 1e-3)" });
-    this.add({ name: '15g · x3d.wgpu draws it (GPU pixels)', pass: l >= 0.15, verdict: l >= 0.15 ? 'AGREE' : 'FAR', detail: `tile E, 256 px: ${(l * 100).toFixed(1)}% of pixels lit (needs ≥ 15%)` });
+    const add = l - base;
+    this.add({ name: '15g · x3d.wgpu draws it (GPU pixels)', pass: add >= 0.15, verdict: add >= 0.15 ? 'AGREE' : 'FAR', detail: `tile E, 256 px: ${(l * 100).toFixed(1)}% of pixels lit` + (mixed ? `, the splats add ${(add * 100).toFixed(1)} points${baseTxt} (needs ≥ 15)` : ' (needs ≥ 15%)') });
     // failing controls, each on a corrupted copy of the document, then the real one back
     const ctl = async (name, bad, test) => { if (bad === S.doc) return this.add({ control: true, name, pass: false, verdict: 'MISSED', detail: 'the corruption found nothing to change' }); await WGPU.load(bad); await raf2(); const r = test(); await WGPU.load(S.doc); await raf2(); this.add({ control: true, name, pass: r.caught, verdict: r.caught ? 'caught' : 'MISSED', detail: r.detail }); };
     const a = caps[0], other = a.spz === 'hornedlizard.spz' ? 'racoonfamily.spz' : 'hornedlizard.spz';
     await ctl('15ac · capture file swapped', S.doc.replace(`url='"${a.spz}"'`, `url='"${other}"'`), () => { const k = judge(read()); return { caught: !k.countOk, detail: `${a.name} now loads ${other}: ` + k.count.map((x) => `${x.name} ${x.got} vs ${x.want}`).join('; ') + ' (must be FAR)' }; });
     await ctl('15bc · capture moved 0.5', S.doc.replace(new RegExp(`(<Transform DEF="CAP_${a.name}" translation=")([-0-9.e]+)`), (m, p1, x) => p1 + (Number(x) + 0.5)), () => { const k = judge(read()); return { caught: !k.placeOk, detail: k.place.map((x) => `${x.name} off by ${x.d.toFixed(3)}`).join('; ') + ' (must be FAR)' }; });
-    await ctl('15gc · splats removed', S.doc.replace(/\s*<GaussianSplats [^>]*\/>/g, ''), () => { const v = lit(); return { caught: v < 0.15, detail: `${(v * 100).toFixed(1)}% lit without GaussianSplats (must be < 15%)` }; });
+    // mixed: removing the splats would render the baseline itself (0 by construction), so the control keeps every splat and
+    // shrinks the capture to 1% about its own origin: the splats are there and drawn, and must add almost nothing
+    if (mixed) await ctl('15gc · capture shrunk to 1%', S.doc.replace(new RegExp(`(<Transform DEF="CAP_${a.name}"[^>]*?)scale="[^"]*"`), '$1scale="0.01 0.01 0.01"'), () => { const v = lit(), d = v - base; return { caught: d < 0.15, detail: `${(v * 100).toFixed(1)}% lit with the capture at 1% scale: the splats add ${(d * 100).toFixed(1)} points over the meshes-only baseline of ${(base * 100).toFixed(1)}% (must be < 15)` }; });
+    else await ctl('15gc · splats removed', noSplats, () => { const v = lit(), d = v - base; return { caught: d < 0.15, detail: mixed ? `${(v * 100).toFixed(1)}% lit without GaussianSplats: ${(d * 100).toFixed(1)} points over the meshes-only baseline (must be < 15)` : `${(v * 100).toFixed(1)}% lit without GaussianSplats (must be < 15%)` }; });
     S.results.push({ when: Date.now(), scene: sid, rows: this.rows.filter((r) => !r.control).map((r) => [r.name, r.verdict]) });
   },
   // G6: Blender's Bullet run, link-baked into interpolators. x3d.wgpu is graded: every stone's translation and
@@ -612,6 +630,20 @@ const Referee = (window.Referee = {
     const ok = c.ok && (!st.validation || st.validation.errors.length === 0);
     this.add({ name: '19 · Splat bridge (X3D GaussianSplats → USD ParticleField, read back)', pass: ok, verdict: ok ? 'AGREE' : 'FAR', detail });
   },
+  /** Witness 20: the endpoint package (tile H), hard-linked into a folder of its own and opened by pxr from there alone,
+   *  must compose the hub's stage: every layer it uses inside the folder, no sublayer missing, the same prim types, applied
+   *  schemas and time-sampled attributes. Control 20c: the same package without x3d.nVidia's base layer must be caught. */
+  async packageCheck(control) {
+    if (!S.usd || !S.usd.usdOk || !S.stage) return;
+    let r; try { r = await api({ op: 'package-check', sha: S.usd.sha, x3d: S.doc, omit: control }); } catch (e) { r = { ok: false, error: e.message }; }
+    const name = control ? '20c · package without its base layer' : '20 · Package opens on its own (pxr, own folder)';
+    if (r.error) return this.add({ control, name, pass: false, verdict: 'ERROR', detail: r.error });
+    const mib = (r.layers.reduce((a, l) => a + l.bytes, 0) / 1048576).toFixed(1);
+    const detail = `${r.layers.length} files (${mib} MiB, ${r.layers.map((l) => l.role.replace('usd-', '')).join(' › ')}) opened from ${r.root}: ${r.resolved.filter((u) => !u.anonymous).length} layers used, ${r.outside.length ? 'OUTSIDE the folder: ' + r.outside.join(', ') : 'all inside the folder'}; ${r.missing.length ? 'missing sublayers: ' + r.missing.map((m) => m.sublayer).join(', ') : 'no sublayer missing'}; against the hub's stage: ${r.diff.length ? r.diff.slice(0, 4).join(', ') : `same ${r.counts.prims} prims, schemas and ${r.counts.timeSampled} time-sampled attributes`}`;
+    if (control) return this.add({ control: true, name, pass: !r.same, verdict: r.same ? 'MISSED' : 'caught', detail: detail + ' (must be caught)' });
+    S.pkgCheck = r; if (S.usdUi) { S.usdUi.mute = r.mute; S.usdUi.full = r.counts; renderUsd($('usd'), S.stage, S.usdUi); }
+    this.add({ name, pass: r.same, verdict: r.same ? 'AGREE' : 'FAR', detail });
+  },
   async physicsBridge(control) {
     if (!S.stage || !S.stage.physics) return;
     const st = control ? await api({ op: 'usdstage', sha: S.usd.sha, x3d: S.doc, corrupt: true }) : S.stage, c = st.physics.check, X = st.physics.x3d;
@@ -668,7 +700,7 @@ const Referee = (window.Referee = {
     if (S.census.behaviour && !S.census.behaviour.rocks) await this.behaviour(M2.shiftKeys(S.doc, 'CI_' + S.census.behaviour.object), true);
     let bad = S.doc.replace(/coordIndex="(\d+)/, 'coordIndex="x$1');
     if (bad === S.doc) this.add({ control: true, name: '6c · malformed coordIndex', pass: true, verdict: 'SKIP', detail: 'not applicable: this document has no coordIndex to corrupt (G5 is splats only). Not counted.' });
-    else await this.rust(bad, true); await this.usdRoundTrip(true); await this.usdValidate(true); await this.physicsBridge(true); await this.splatBridge(true);
+    else await this.rust(bad, true); await this.usdRoundTrip(true); await this.usdValidate(true); await this.physicsBridge(true); await this.splatBridge(true); await this.packageCheck(true);
     if (S.m4) { await S.m4.control7(); await S.m4.witness8(); }
   },
 });
@@ -714,6 +746,8 @@ async function main() {
   $('run-wit').onclick = () => Referee.witnesses(); $('run-ctl').onclick = () => Referee.controls();
   $('scene-sel').onchange = async (e) => { $('verdict').textContent = 'referee: building ' + e.target.value + '…'; Referee.rows = []; Referee.draw(); await api({ op: 'build', scene: e.target.value }); drawGraph(await api({ op: 'graph' })); await refresh(); };
   setupOverlays();
+  es.addEventListener('muse', () => dispatchEvent(new Event('bz-muse')));
+  initMuse({ api, $ });
   await libraryMenu();
   S.m4 = M4.init({ api, refresh, Referee, S, frames });
   S.tour = TOUR.init({ api, refresh, Referee, S, drawGraph, $ });
